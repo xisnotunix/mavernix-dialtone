@@ -1,0 +1,11 @@
+# taken from Skype by setup.sh: never commit
+/assets/
+/chat-style/
+*.dmg
+*.app/
+
+/app/build/
+/core/serein/
+__pycache__/
+.venv/
+*.log

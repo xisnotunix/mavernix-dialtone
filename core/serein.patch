@@ -1,0 +1,265 @@
+diff --git a/Cargo.lock b/Cargo.lock
+index 4806023f..c7aabbb9 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -1561,6 +1561,52 @@ dependencies = [
+  "time",
+ ]
+ 
++[[package]]
++name = "dialtone-core"
++version = "0.1.0"
++dependencies = [
++ "arboard",
++ "base64",
++ "client-core",
++ "cpal",
++ "diagnostics",
++ "discord-api",
++ "discord-gateway",
++ "discord-protocol",
++ "discord-voice",
++ "eframe",
++ "extensions",
++ "fontique 0.11.1",
++ "futures-util",
++ "getrandom 0.4.3",
++ "image",
++ "local-store",
++ "log",
++ "md4",
++ "model",
++ "opus2",
++ "platform",
++ "png",
++ "qrcodegen",
++ "rasterlottie",
++ "resvg",
++ "rtrb",
++ "semver",
++ "serde",
++ "serde_json",
++ "sha2 0.10.9",
++ "symphonia",
++ "time",
++ "tokio",
++ "tokio-tungstenite",
++ "ui",
++ "url",
++ "winit",
++ "wreq",
++ "zeroize",
++ "zip",
++]
++
+ [[package]]
+ name = "digest"
+ version = "0.10.7"
+diff --git a/Cargo.toml b/Cargo.toml
+index 3ae08b2e..d015a830 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,5 +1,5 @@
+ [workspace]
+-members = ["apps/desktop", "crates/*", "tools/*"]
++members = ["apps/desktop", "apps/dialtone-core", "crates/*", "tools/*"]
+ default-members = ["apps/desktop"]
+ resolver = "3"
+ 
+@@ -262,3 +262,14 @@ opt-level = 3
+ 
+ [profile.dev.package.sonora-agc2]
+ opt-level = 3
++
++# For working on dialtone-core: release speed without release build times. No LTO, parallel
++# code generation and incremental builds, so a change to one file rebuilds in seconds.
++# cargo build --profile fast -p dialtone-core  →  target/fast/dialtone-core
++[profile.fast]
++inherits = "release"
++lto = false
++codegen-units = 16
++incremental = true
++debug = false
++strip = "none"
+diff --git a/apps/desktop/src/voice.rs b/apps/desktop/src/voice.rs
+index fe304ffa..4c9d4ab8 100644
+--- a/apps/desktop/src/voice.rs
++++ b/apps/desktop/src/voice.rs
+@@ -262,6 +262,26 @@ type CameraPicture = Option<(Arc<egui::ColorImage>, bool)>;
+ 
+ /// Replace one user's latest picture in place: a plain copy of the decoder's planes, reusing
+ /// the previous allocation. Colour conversion happens on the GPU at upload.
++/// A picture as it arrives, for a program that shows video without egui (dialtone-core).
++pub enum Tapped<'a> {
++	/// A decoded remote picture: a camera (`stream` false) or a watched screen share.
++	Picture { user: u64, stream: bool, picture: &'a platform::video::Picture<&'a [u8]> },
++	/// This device's own camera, as packed RGB.
++	OwnCamera { width: u32, height: u32, rgb: &'a [u8] },
++}
++pub type PictureTap = Arc<dyn Fn(Tapped<'_>) + Send + Sync>;
++static PICTURE_TAP: std::sync::OnceLock<PictureTap> = std::sync::OnceLock::new();
++/// Every picture is also handed to `tap` (set once; the desktop app sets none).
++#[allow(dead_code)]
++pub fn set_picture_tap(tap: PictureTap) {
++	let _ = PICTURE_TAP.set(tap);
++}
++pub(crate) fn tap_picture(picture: Tapped<'_>) {
++	if let Some(tap) = PICTURE_TAP.get() {
++		tap(picture);
++	}
++}
++
+ fn store_remote_frame(
+ 	pictures: &mut RemotePictures,
+ 	frame: discord_voice::RemoteFrame<'_>,
+@@ -269,6 +289,7 @@ fn store_remote_frame(
+ 	if !frame.picture.is_valid() {
+ 		return false;
+ 	}
++	tap_picture(Tapped::Picture { user: frame.user, stream: false, picture: &frame.picture });
+ 	let entry = if let Some(index) = pictures.iter().position(|(user, _, _)| *user == frame.user) {
+ 		&mut pictures[index]
+ 	} else if pictures.len() < MAX_REMOTE_VIDEO {
+@@ -1874,6 +1895,11 @@ impl Voice {
+ 						});
+ 					}
+ 				}
++				tap_picture(Tapped::OwnCamera {
++					width: discord_voice::camera::WIDTH as u32,
++					height: discord_voice::camera::HEIGHT as u32,
++					rgb: &frame.rgb,
++				});
+ 				if let Ok(mut slot) = preview.try_lock()
+ 					&& store_camera_frame(&mut slot, &frame.rgb)
+ 				{
+diff --git a/apps/desktop/src/watch.rs b/apps/desktop/src/watch.rs
+index 12af1662..9d8c682b 100644
+--- a/apps/desktop/src/watch.rs
++++ b/apps/desktop/src/watch.rs
+@@ -155,6 +155,13 @@ fn sink(frames: Arc<Mutex<Scheduled>>, streamer: u64, wake: Wake) -> discord_voi
+ 		if frame.user != streamer {
+ 			return;
+ 		}
++		if frame.picture.is_valid() {
++			crate::voice::tap_picture(crate::voice::Tapped::Picture {
++				user: frame.user,
++				stream: true,
++				picture: &frame.picture,
++			});
++		}
+ 		let now = Instant::now();
+ 		let due = frames
+ 			.lock()
+diff --git a/crates/discord-voice/src/screen/audio_linux.rs b/crates/discord-voice/src/screen/audio_linux.rs
+index 3d2be3a3..099d7900 100644
+--- a/crates/discord-voice/src/screen/audio_linux.rs
++++ b/crates/discord-voice/src/screen/audio_linux.rs
+@@ -116,6 +116,9 @@ impl OwnApplication {
+ 		};
+ 		pid != 0
+ 			&& pid != self.pid
++			// a front end that runs the voice engine as its child (Dialtone's window) plays its
++			// own rings and alerts: they aren't the shared screen's sound
++			&& (self.binary != "dialtone-core" || pid != std::os::unix::process::parent_id())
+ 			&& !binary.eq_ignore_ascii_case(&self.binary)
+ 			&& ![Some(binary), name, app_id].into_iter().flatten().any(|v| {
+ 				v.len() > 256
+diff --git a/crates/discord-voice/src/transport.rs b/crates/discord-voice/src/transport.rs
+index 75d5d87e..11bb41cb 100644
+--- a/crates/discord-voice/src/transport.rs
++++ b/crates/discord-voice/src/transport.rs
+@@ -58,20 +58,38 @@ fn negotiation_timeout(
+ }
+ 
+ fn endpoint(raw: &str) -> Result<String, &'static str> {
+-	if raw.len() > 256
+-		|| raw.contains('/')
++	let raw = raw.trim();
++	if raw.is_empty()
++		|| raw.len() > 256
++		|| raw
++			.bytes()
++			.any(|byte| byte.is_ascii_control() || byte.is_ascii_whitespace())
+ 		|| raw.contains('@')
+ 		|| raw.contains('?')
+ 		|| raw.contains('#')
++		|| raw.contains('\\')
+ 	{
+ 		return Err("Invalid Discord voice endpoint");
+ 	}
+-	let url = url::Url::parse(&format!("wss://{raw}/?v=8"))
+-		.map_err(|_| "Invalid Discord voice endpoint")?;
++	// Discord now hands out endpoints with a routing path (rtc.discord.media:443/<room>);
++	// keep the path and validate the parsed host instead (upstream #1361).
++	let address = if raw.contains("://") {
++		raw.to_owned()
++	} else if raw.starts_with("//") {
++		format!("wss:{raw}")
++	} else {
++		format!("wss://{raw}")
++	};
++	let mut url = url::Url::parse(&address).map_err(|_| "Invalid Discord voice endpoint")?;
+ 	let host = url.host_str().ok_or("Missing Discord voice host")?;
+-	if !host.ends_with(".discord.media") || url.username() != "" || url.password().is_some() {
++	if url.scheme() != "wss"
++		|| !host.ends_with(".discord.media")
++		|| url.username() != ""
++		|| url.password().is_some()
++	{
+ 		return Err("Voice endpoint is outside Discord media");
+ 	}
++	url.set_query(Some("v=8"));
+ 	Ok(url.into())
+ }
+ fn public_ip(ip: IpAddr) -> bool {
+@@ -2828,10 +2846,16 @@ mod tests {
+ 	#[test]
+ 	fn validated_endpoints_discovery_and_real_opus() {
+ 		assert!(endpoint("voice-1.discord.media:443").is_ok());
++		assert_eq!(
++			endpoint("rtc.discord.media:443/synthetic-room-path").as_deref(),
++			Ok("wss://rtc.discord.media/synthetic-room-path?v=8")
++		);
+ 		for bad in [
++			"",
+ 			"127.0.0.1",
+ 			"voice.discord.media.evil.test",
+-			"voice.discord.media/path",
++			"evil.test/voice.discord.media",
++			"ws://voice.discord.media/voice",
+ 			"token@voice.discord.media",
+ 			"voice.discord.media?token=x",
+ 		] {
+diff --git a/crates/platform/src/captcha_linux.rs b/crates/platform/src/captcha_linux.rs
+index 6a293f71..9f4c35a9 100644
+--- a/crates/platform/src/captcha_linux.rs
++++ b/crates/platform/src/captcha_linux.rs
+@@ -62,6 +62,19 @@ impl CaptchaView {
+ 		dark: bool,
+ 		proxy: Option<&Proxy>,
+ 		wake: impl Fn() + Send + Sync + 'static,
++	) -> Result<Self, &'static str> {
++		// GTK owns its standalone window; no foreign winit/raw-handle embedding.
++		let _ = parent;
++		Self::open_standalone(challenge, dark, proxy, wake)
++	}
++
++	/// The same verification window for a program without a winit window of its own
++	/// (dialtone-core). Call from the thread that polls it.
++	pub fn open_standalone(
++		challenge: &Challenge,
++		dark: bool,
++		proxy: Option<&Proxy>,
++		wake: impl Fn() + Send + Sync + 'static,
+ 	) -> Result<Self, &'static str> {
+ 		gtk4::init().map_err(|_| "Linux verification window unavailable.")?;
+ 		crate::ensure_webkit_locale()?;
+@@ -225,8 +238,6 @@ impl CaptchaView {
+ 			}
+ 			notify();
+ 		});
+-		// GTK owns its standalone window; no foreign winit/raw-handle embedding.
+-		let _ = parent;
+ 		view.load_html(&html, Some(PAGE));
+ 		window.present();
+ 		Ok(Self {

@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Dialtone
+Comment=Discord with the look of a 2013 Mac messenger
+Exec=@DIR@/app/build/dialtone
+Icon=@DIR@/assets/extra/Dialtone.png
+StartupWMClass=dialtone
+Categories=Network;InstantMessaging;
