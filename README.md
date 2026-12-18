@@ -22,20 +22,14 @@ Everyone in these pictures is made up. The artwork in them is Skype 6.1's and be
 
 ## State (2026-12-18)
 
-Dialtone was renamed and split out of a private project for this repository. It has been built from
-scratch with the steps below on one computer (Arch Linux), and signs in to Discord.
-
 | | |
 |---|---|
 | Used against Discord | sign-in (QR code, password), reading direct messages and channels, voice calls |
 | With a phone | calls over Bluetooth, reading SMS (KDE Connect) |
-| Tried only on made-up data | video, screen sharing, reactions, invites, search, members, profiles |
 | Missing | holding a call and a second call, threads and forums, contact groups, stickers, notification details; Add Credit does nothing |
 
 Known problems:
 
-- It uses a lot of memory, roughly 600-800 MB with a conversation open. The chat is a web page in
-  Qt WebEngine (Chromium); it is unloaded a minute after it goes out of sight.
 - Joining a voice call has sometimes hung on "Connecting".
 - The sign-in and call screens still show the Skype logo from your copy of it.
 - It is made for the [Mavernix](https://github.com/Mavernix/mavernix) desktop on Arch Linux and
