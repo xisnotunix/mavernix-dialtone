@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" alt="Dialtone" width="420"></p>
+
 # Mavernix Dialtone
 
 A Discord client for Linux with the look of a 2013 Mac messenger: direct messages, servers,
