@@ -20,13 +20,39 @@ trademark of Microsoft; Discord is a trademark of Discord Inc.
 
 Everyone in these pictures is made up. The artwork in them is Skype 6.1's and belongs to Microsoft.
 
-## State (2026-12-18)
+## What it can do now
 
-| | |
-|---|---|
-| Used against Discord | sign-in (QR code, password), reading direct messages and channels, voice calls |
-| With a phone | calls over Bluetooth, reading SMS (KDE Connect) |
-| Missing | holding a call and a second call, threads and forums, contact groups, stickers, notification details; Add Credit does nothing |
+**Messages**
+- direct messages, group chats, and the text channels of your servers
+- send, reply, quote, edit and remove messages; send files, also by dropping them on the chat
+- Skype's animated emoticons, which also stand in for ordinary emoji
+- reactions, link previews, searching in a conversation
+- unread counts, "is typing", favourites, history
+
+**Calls**
+- voice calls: one to one, in groups, and in servers' voice channels
+- video and screen sharing with the computer's sound
+- the incoming call panel, and a small call window while you are in another app
+- choice of microphone and speakers, noise suppression, and an echo test
+
+**People and servers**
+- contacts as pictures or as a list; adding friends and answering requests
+- profiles, editing your own, your status and mood
+- members of a server, joining one by invite
+
+**Your phone** (optional)
+- calls through the computer over Bluetooth
+- reading SMS with KDE Connect, and sending them
+
+**On the desktop**
+- sign-in by QR code or password, with two-step verification
+- menu bar icon, global menu, notifications, start at login
+- Skype's name and icon instead of Dialtone's, if you prefer them
+
+**Not there yet:** holding a call or taking a second one, threads and forums, contact groups,
+stickers, notification details. "Add Credit" does nothing.
+
+## State (2026-12-18)
 
 Known problems:
 
