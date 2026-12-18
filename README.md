@@ -20,8 +20,8 @@ Everyone in these pictures is made up. The artwork in them is Skype 6.1's and be
 
 ## State (2026-12-18)
 
-Dialtone was renamed and split out of a private project for this repository. **The result has not
-yet been built from scratch under its new name**, so expect to fix something on the way.
+Dialtone was renamed and split out of a private project for this repository. It has been built from
+scratch with the steps below on one computer (Arch Linux), and signs in to Discord.
 
 | | |
 |---|---|
@@ -66,6 +66,10 @@ argument, for emoticons newer than Skype 6's. For a launcher:
 ```sh
 sed "s|@DIR@|$PWD|" dialtone.desktop.in > ~/.local/share/applications/dialtone.desktop
 ```
+
+The launcher also gives the menu bar and the Dock the program's name. On Mavernix, add
+`"dialtone"` to `joined_tool_bar_apps` in `~/.config/mavernix/plain.json` so that the title bar and
+the strip under it are one, as they were in Skype 6; it takes effect at the next login.
 
 Dialtone runs from this folder; there is no installed package yet.
 
