@@ -11,7 +11,7 @@ Platform.SystemTrayIcon {
     readonly property int waiting: Object.values(store.unread).reduce((sum, n) => sum + n, 0)
 
     visible: store.prefs.showInMenuBar && (store.state === "ready" || store.state === "connecting")
-    icon.source: store.extra("Tray-" + (store.state === "ready" ? store.myStatus : "plain"))
+    icon.source: store.extra((store.prefs.skypeName ? "TraySkype-" : "Tray-") + (store.state === "ready" ? store.myStatus : "plain"))
     tooltip: tray.store.appName + (store.me ? " — " + store.me.name + " (" + store.statusTitle(store.myStatus) + ")" : "")
         + (waiting ? " — " + waiting + " unread" : "")
 

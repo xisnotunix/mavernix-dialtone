@@ -308,7 +308,7 @@ Window {
                         onToggled: on => window.store.prefs.openHomeOnStart = on
                     }
                     Check {
-                        text: "Use the name Skype in windows and menus"
+                        text: "Use Skype's name and icon"
                         checked: window.store.prefs.skypeName
                         onToggled: on => window.store.prefs.skypeName = on
                     }
@@ -543,7 +543,7 @@ Window {
                 Column {
                     x: 40; y: 22
                     spacing: 10
-                    Note { width: 440; text: (window.store.appName + " here talks to Discord through dialtone-core, built on Serein's client. What it says is written to its log, never what you type or your password.") }
+                    Note { width: 440; text: (window.store.appName + " here talks to Discord through a core built on Serein's client. What it says is written to its log, never what you type or your password.") }
                     PillButtonLink { text: "Show the Core's Log"; onClicked: Qt.openUrlExternally("file://" + core.logPath()) }
                     Item { width: 1; height: 6 }
                     Check {
@@ -562,9 +562,9 @@ Window {
             Column {
                 anchors.centerIn: parent
                 spacing: 8
-                Image { anchors.horizontalCenter: parent.horizontalCenter; source: projectUrl + "assets/extra/Dialtone.png"; width: 96; height: 96 }
+                Image { anchors.horizontalCenter: parent.horizontalCenter; source: "file://" + window.store.appIcon; width: 96; height: 96 }
                 Text { anchors.horizontalCenter: parent.horizontalCenter; text: window.store.appName; font.family: window.uiFont; font.pixelSize: 16; font.bold: true }
-                Note { anchors.horizontalCenter: parent.horizontalCenter; text: "Mavernix Dialtone: Skype 6.1's look, for Discord. Not made by Microsoft or Discord." }
+                Note { anchors.horizontalCenter: parent.horizontalCenter; text: "Skype 6.1's look, for Discord. Not made by Microsoft or Discord." }
             }
         }
     }

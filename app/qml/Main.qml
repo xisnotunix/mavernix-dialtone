@@ -195,9 +195,15 @@ QtObject {
         property bool sendReadReceipts: true
     }
     // what the windows and menus call the program: its own name, or (the user's choice, on their
-    // own computer) the name of the app it looks like. Files and settings keep Dialtone's.
+    // own computer) the name of the app it looks like, with its icon, also on the launcher (so
+    // in the Dock). Files and settings keep Dialtone's.
     readonly property string appName: prefs.skypeName ? "Skype" : "Dialtone"
-    onAppNameChanged: core.shownName = appName
+    readonly property string appIcon: projectUrl.toString().replace("file://", "")
+        + (prefs.skypeName ? "assets/icons/SkypeBlue_512x512.png" : "assets/extra/Dialtone.png")
+    // (once both have changed)
+    function showName() { core.showAs(appName, appIcon) }
+    onAppNameChanged: Qt.callLater(showName)
+    onAppIconChanged: Qt.callLater(showName)
     function showPreferences(pane) {
         preferences.pane = pane ?? "general"
         preferences.show()
@@ -404,7 +410,7 @@ QtObject {
             : place ? message.author.name + " in #" + place.channel.name : message.author.name
         const text = message.text || ((message.attachments ?? []).length ? "Sent a file" : "")
         if (prefs.notifyUsing === "center") {
-            core.notify(name, text, projectUrl.toString().replace("file://", "") + "assets/extra/Dialtone.png")
+            core.notify(name, text, app.appIcon)
         } else {
             notification.corner = prefs.notifyPosition
             notification.show({ channel: message.channel, name: name, text: text, avatar: message.author.avatar })

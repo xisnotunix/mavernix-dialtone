@@ -69,8 +69,9 @@ sed "s|@DIR@|$PWD|" dialtone.desktop.in > ~/.local/share/applications/dialtone.d
 
 Dialtone runs from this folder; there is no installed package yet.
 
-The windows and menus say "Dialtone". If you would rather read the old name on your own computer,
-tick Preferences › General › "Use the name Skype in windows and menus".
+The program calls itself Dialtone. If you would rather see the old name and icon on your own
+computer, tick Preferences › General › "Use Skype's name and icon": it changes the windows, menus,
+menu bar, notifications and the launcher.
 
 To try the window without Discord: `DIALTONE_CORE=$PWD/tools/fake-core.py app/build/dialtone`
 

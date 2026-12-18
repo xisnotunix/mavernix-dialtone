@@ -19,6 +19,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QTimer>
 #include <QDateTime>
@@ -223,6 +224,45 @@ static QString autostartFile()
     return QStandardPaths::writableLocation(QStandardPaths::ConfigLocation) + QStringLiteral("/autostart/dialtone.desktop");
 }
 
+// Name and Icon of a desktop entry's main group, the rest left as it is. Only a file that is
+// there is changed, and only when it says something else.
+static void renameEntry(const QString& path, const QString& name, const QString& icon)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly))
+        return;
+    const QString before = QString::fromUtf8(file.readAll());
+    file.close();
+    QStringList lines = before.split(QLatin1Char('\n'));
+    bool main = false;
+    for (QString& line : lines)
+    {
+        if (line.startsWith(QLatin1Char('[')))
+            main = line.trimmed() == QLatin1String("[Desktop Entry]");
+        else if (main && line.startsWith(QLatin1String("Name=")))
+            line = QStringLiteral("Name=") + name;
+        else if (main && line.startsWith(QLatin1String("Icon=")))
+            line = QStringLiteral("Icon=") + icon;
+    }
+    const QString after = lines.join(QLatin1Char('\n'));
+    if (after == before)
+        return;
+    QSaveFile out(path);
+    if (out.open(QIODevice::WriteOnly))
+    {
+        out.write(after.toUtf8());
+        out.commit();
+    }
+}
+
+void Core::showAs(const QString& name, const QString& iconPath)
+{
+    shownName = name;
+    shownIcon = iconPath;
+    renameEntry(QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation) + QStringLiteral("/dialtone.desktop"), name, iconPath);
+    renameEntry(autostartFile(), name, iconPath);
+}
+
 bool Core::autostart() const
 {
     return QFileInfo::exists(autostartFile());
@@ -243,8 +283,8 @@ void Core::setAutostart(bool on) const
     {
         QFile file(autostartFile());
         if (file.open(QIODevice::WriteOnly | QIODevice::Text))
-            file.write(QStringLiteral("[Desktop Entry]\nType=Application\nName=Dialtone\nExec=%1\n")
-                           .arg(QCoreApplication::applicationFilePath()).toUtf8());
+            file.write(QStringLiteral("[Desktop Entry]\nType=Application\nName=%1\nExec=%2\n")
+                           .arg(shownName, QCoreApplication::applicationFilePath()).toUtf8());
     }
 }
 

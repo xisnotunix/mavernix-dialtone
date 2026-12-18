@@ -13,11 +13,8 @@ class Core : public QObject
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.mavernix.Dialtone")
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
-    // the name the desktop's notifications come under (Main.qml's appName)
-    Q_PROPERTY(QString shownName MEMBER shownName)
 
   public:
-    QString shownName = QStringLiteral("Dialtone");
     explicit Core(QObject* parent = nullptr);
     ~Core() override;
 
@@ -37,6 +34,9 @@ class Core : public QObject
     // the desktop's own Open dialog (Mavernix's Finder, through the file chooser portal);
     // filesChosen carries the paths, nothing if it was cancelled
     Q_INVOKABLE void chooseFiles(const QString& title);
+    // the name and icon the user chose to see: on notifications, and on the launcher and the
+    // autostart entry where they exist (the Dock shows the launcher's)
+    Q_INVOKABLE void showAs(const QString& name, const QString& iconPath);
     // Start Skype when the computer starts: ~/.config/autostart/dialtone.desktop
     Q_INVOKABLE bool autostart() const;
     Q_INVOKABLE void setAutostart(bool on) const;
@@ -71,6 +71,8 @@ public:
     void runningChanged();
 
   private:
+    QString shownName = QStringLiteral("Dialtone");
+    QString shownIcon;
     void start();
     void readLines();
 
