@@ -7,7 +7,7 @@ import QtQuick.Window
 Window {
     id: window
     required property var store
-    title: "Dialtone Call"
+    title: (store.appName + " Call")
     color: "black"
     visibility: store.callFullscreen && store.activeCall ? Window.FullScreen : Window.Hidden
     onClosing: store.callFullscreen = false

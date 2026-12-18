@@ -155,7 +155,7 @@ QString Core::readText(const QString& relativePath) const
 
 void Core::notify(const QString& title, const QString& body, const QString& iconPath) const
 {
-    QStringList arguments{QStringLiteral("-a"), QStringLiteral("Dialtone")};
+    QStringList arguments{QStringLiteral("-a"), shownName};
     if (!iconPath.isEmpty())
         arguments << QStringLiteral("-i") << iconPath;
     arguments << title << body;

@@ -41,7 +41,7 @@ Rectangle {
         const wanted = filter.toLowerCase()
         const match = text => wanted === "" || text.toLowerCase().includes(wanted)
         const rows = [
-            { type: "item", id: "home", title: "Dialtone Home", icon: "SourceSkypeHomeCompact" },
+            { type: "item", id: "home", title: (sidebar.store.appName + " Home"), icon: "SourceSkypeHomeCompact" },
             { type: "item", id: "contacts", title: "Contacts", icon: "SourceContactsCompact" },
         ]
         // CURRENT CALLS (reference/12, 29): each call with its time and a red end button

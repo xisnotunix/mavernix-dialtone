@@ -13,8 +13,11 @@ class Core : public QObject
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.mavernix.Dialtone")
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
+    // the name the desktop's notifications come under (Main.qml's appName)
+    Q_PROPERTY(QString shownName MEMBER shownName)
 
   public:
+    QString shownName = QStringLiteral("Dialtone");
     explicit Core(QObject* parent = nullptr);
     ~Core() override;
 

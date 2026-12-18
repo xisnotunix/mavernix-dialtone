@@ -18,7 +18,7 @@ Window {
     property bool working: false
     property bool showingQr: false
 
-    title: "Dialtone"
+    title: window.store.appName
     width: 720
     height: 420
     minimumWidth: 720
@@ -128,7 +128,7 @@ Window {
     Text {
         x: 57
         y: 420 - 367 - 27
-        text: window.store.mfa ? "Two-step verification" : window.showingQr ? "Scan to sign in" : "Welcome to Dialtone!"
+        text: window.store.mfa ? "Two-step verification" : window.showingQr ? "Scan to sign in" : ("Welcome to " + window.store.appName + "!")
         color: "white"
         font.family: Theme.helveticaNeue
         font.bold: true

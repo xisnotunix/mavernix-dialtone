@@ -20,14 +20,14 @@ Platform.MenuBar {
     }
 
     Platform.Menu {
-        title: "Dialtone"
-        Platform.MenuItem { text: "About Dialtone"; onTriggered: bar.store.showPreferences("about") }
+        title: bar.store.appName
+        Platform.MenuItem { text: ("About " + bar.store.appName); onTriggered: bar.store.showPreferences("about") }
         Platform.MenuSeparator {}
         Platform.MenuItem { text: "Preferences…"; shortcut: "Ctrl+,"; onTriggered: bar.store.showPreferences("general") }
         Platform.MenuSeparator {}
         Platform.MenuItem { text: "Sign Out"; enabled: bar.store.state === "ready"; onTriggered: bar.store.signOut() }
         Platform.MenuSeparator {}
-        Platform.MenuItem { text: "Quit Dialtone"; shortcut: "Ctrl+Q"; role: Platform.MenuItem.QuitRole; onTriggered: bar.store.quit() }
+        Platform.MenuItem { text: ("Quit " + bar.store.appName); shortcut: "Ctrl+Q"; role: Platform.MenuItem.QuitRole; onTriggered: bar.store.quit() }
     }
 
     Platform.Menu {
@@ -60,7 +60,7 @@ Platform.MenuBar {
 
     Platform.Menu {
         title: "View"
-        Platform.MenuItem { text: "Dialtone Home"; shortcut: "Ctrl+1"; onTriggered: bar.store.page = "home" }
+        Platform.MenuItem { text: (bar.store.appName + " Home"); shortcut: "Ctrl+1"; onTriggered: bar.store.page = "home" }
         Platform.MenuItem { text: "Contacts"; shortcut: "Ctrl+2"; onTriggered: bar.store.page = "contacts" }
         Platform.MenuItem { text: "History"; shortcut: "Ctrl+3"; onTriggered: bar.store.page = "history" }
         Platform.MenuSeparator {}
@@ -161,7 +161,7 @@ Platform.MenuBar {
         title: "Window"
         Platform.MenuItem { text: "Minimise"; shortcut: "Ctrl+M"; onTriggered: bar.host.showMinimized() }
         Platform.MenuSeparator {}
-        Platform.MenuItem { text: "Dialtone"; onTriggered: bar.store.showMain() }
+        Platform.MenuItem { text: bar.store.appName; onTriggered: bar.store.showMain() }
     }
 
     Platform.Menu {

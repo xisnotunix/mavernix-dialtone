@@ -67,6 +67,7 @@ private slots:
 
 private:
     QString path(const QString& plugin = QString()) const;
+    const bool madeUp;   // a test picture's phone
     QVariantMap current;
     bool daemon = false;
     QHash<QString, QString> names;   // digits of a number -> its contact's name

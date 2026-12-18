@@ -11,7 +11,7 @@ Window {
 
     required property var store
 
-    title: "Dialtone"
+    title: store.appName
     // test pictures (DIALTONE_SHOT) at the size of the reference shots in reference/vm/fake
     // (850 x 600 under a 68-pt title bar and toolbar: 22 of it is the desktop's title bar)
     width: shotPath !== "" ? 850 : 900

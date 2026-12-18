@@ -24,7 +24,7 @@ Window {
         { id: "av", title: "Audio/Video", icon: store.image("PrefsIconAV") },
         { id: "advanced", title: "Advanced", icon: "image://theme/preferences-system" },
     ]
-    readonly property var current: panes.find(p => p.id === pane) ?? (pane === "about" ? { id: "about", title: "About Dialtone" } : panes[0])
+    readonly property var current: panes.find(p => p.id === pane) ?? (pane === "about" ? { id: "about", title: ("About " + window.store.appName) } : panes[0])
 
     title: current.title
     width: 560
@@ -286,26 +286,31 @@ Window {
                     spacing: 10
                     Check {
                         id: startup
-                        text: "Start Dialtone when the computer starts"
+                        text: ("Start " + window.store.appName + " when the computer starts")
                         checked: core.autostart()
                         onToggled: on => { core.setAutostart(on); checked = core.autostart() }
                     }
                     Check {
-                        text: "Show Dialtone in the menu bar"
+                        text: ("Show " + window.store.appName + " in the menu bar")
                         checked: window.store.prefs.showInMenuBar
                         onToggled: on => window.store.prefs.showInMenuBar = on
                     }
                     Check {
                         x: 20
-                        text: "Keep Dialtone running when its window closes"
+                        text: ("Keep " + window.store.appName + " running when its window closes")
                         active: window.store.prefs.showInMenuBar
                         checked: window.store.prefs.keepInMenuBar
                         onToggled: on => window.store.prefs.keepInMenuBar = on
                     }
                     Check {
-                        text: "Show Dialtone Home when Dialtone starts"
+                        text: ("Show " + window.store.appName + " Home when " + window.store.appName + " starts")
                         checked: window.store.prefs.openHomeOnStart
                         onToggled: on => window.store.prefs.openHomeOnStart = on
+                    }
+                    Check {
+                        text: "Use the name Skype in windows and menus"
+                        checked: window.store.prefs.skypeName
+                        onToggled: on => window.store.prefs.skypeName = on
                     }
                     Item { width: 1; height: 6 }
                     Note { width: 400; text: "Signed in to Discord as " + (window.store.me ? window.store.me.username ?? window.store.me.name : "nobody") + "." }
@@ -400,7 +405,7 @@ Window {
                         onToggled: on => window.store.prefs.autoAnswer = on
                     }
                     Check {
-                        text: "Show the call in a small window when Dialtone is in the background"
+                        text: ("Show the call in a small window when " + window.store.appName + " is in the background")
                         checked: window.store.prefs.miniCall
                         onToggled: on => window.store.prefs.miniCall = on
                     }
@@ -538,7 +543,7 @@ Window {
                 Column {
                     x: 40; y: 22
                     spacing: 10
-                    Note { width: 440; text: "Dialtone here talks to Discord through dialtone-core, built on Serein's client. What it says is written to its log, never what you type or your password." }
+                    Note { width: 440; text: (window.store.appName + " here talks to Discord through dialtone-core, built on Serein's client. What it says is written to its log, never what you type or your password.") }
                     PillButtonLink { text: "Show the Core's Log"; onClicked: Qt.openUrlExternally("file://" + core.logPath()) }
                     Item { width: 1; height: 6 }
                     Check {
@@ -558,8 +563,8 @@ Window {
                 anchors.centerIn: parent
                 spacing: 8
                 Image { anchors.horizontalCenter: parent.horizontalCenter; source: projectUrl + "assets/extra/Dialtone.png"; width: 96; height: 96 }
-                Text { anchors.horizontalCenter: parent.horizontalCenter; text: "Dialtone"; font.family: window.uiFont; font.pixelSize: 16; font.bold: true }
-                Note { anchors.horizontalCenter: parent.horizontalCenter; text: "Skype 6.1's look, for Discord, on Mavernix" }
+                Text { anchors.horizontalCenter: parent.horizontalCenter; text: window.store.appName; font.family: window.uiFont; font.pixelSize: 16; font.bold: true }
+                Note { anchors.horizontalCenter: parent.horizontalCenter; text: "Mavernix Dialtone: Skype 6.1's look, for Discord. Not made by Microsoft or Discord." }
             }
         }
     }

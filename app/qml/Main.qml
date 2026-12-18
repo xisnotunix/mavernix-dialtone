@@ -176,6 +176,7 @@ QtObject {
         property bool keepInMenuBar: true
         property bool showInMenuBar: true
         property bool openHomeOnStart: false
+        property bool skypeName: false              // the windows and menus say "Skype"
         // Calls
         property bool autoAnswer: false
         property bool incomingPanel: true
@@ -193,6 +194,10 @@ QtObject {
         property bool sendTyping: true
         property bool sendReadReceipts: true
     }
+    // what the windows and menus call the program: its own name, or (the user's choice, on their
+    // own computer) the name of the app it looks like. Files and settings keep Dialtone's.
+    readonly property string appName: prefs.skypeName ? "Skype" : "Dialtone"
+    onAppNameChanged: core.shownName = appName
     function showPreferences(pane) {
         preferences.pane = pane ?? "general"
         preferences.show()
@@ -584,7 +589,7 @@ QtObject {
         if ((channel.startsWith("smsto:") || channel.startsWith("tel:")) && !(channel in messages)) messages[channel] = []
         if (channel === echoId && !(channel in messages)) {
             messages[channel] = []
-            echoSay("Hello, this is Echo, the Dialtone sound test service. Call me to test your microphone and speakers.")
+            echoSay(("Hello, this is Echo, the " + appName + " sound test service. Call me to test your microphone and speakers."))
         }
         if (unread[channel]) {
             const next = Object.assign({}, unread)

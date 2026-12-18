@@ -13,6 +13,11 @@ trademark of Microsoft; Discord is a trademark of Discord Inc.
 > **Your account is at risk.** Discord's terms don't allow third-party clients for ordinary
 > accounts, and it may suspend accounts that use them. Use Dialtone at your own risk.
 
+![A conversation](docs/chat.png)
+![A call](docs/call.png)
+
+Everyone in these pictures is made up. The artwork in them is Skype 6.1's and belongs to Microsoft.
+
 ## State (2026-12-18)
 
 Dialtone was renamed and split out of a private project for this repository. **The result has not
@@ -63,6 +68,9 @@ sed "s|@DIR@|$PWD|" dialtone.desktop.in > ~/.local/share/applications/dialtone.d
 ```
 
 Dialtone runs from this folder; there is no installed package yet.
+
+The windows and menus say "Dialtone". If you would rather read the old name on your own computer,
+tick Preferences › General › "Use the name Skype in windows and menus".
 
 To try the window without Discord: `DIALTONE_CORE=$PWD/tools/fake-core.py app/build/dialtone`
 

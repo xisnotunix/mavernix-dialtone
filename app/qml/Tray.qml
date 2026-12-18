@@ -12,7 +12,7 @@ Platform.SystemTrayIcon {
 
     visible: store.prefs.showInMenuBar && (store.state === "ready" || store.state === "connecting")
     icon.source: store.extra("Tray-" + (store.state === "ready" ? store.myStatus : "plain"))
-    tooltip: "Dialtone" + (store.me ? " — " + store.me.name + " (" + store.statusTitle(store.myStatus) + ")" : "")
+    tooltip: tray.store.appName + (store.me ? " — " + store.me.name + " (" + store.statusTitle(store.myStatus) + ")" : "")
         + (waiting ? " — " + waiting + " unread" : "")
 
     onActivated: reason => {
@@ -20,7 +20,7 @@ Platform.SystemTrayIcon {
     }
 
     menu: Platform.Menu {
-        Platform.MenuItem { text: "Open Dialtone"; onTriggered: tray.store.showMain() }
+        Platform.MenuItem { text: ("Open " + tray.store.appName); onTriggered: tray.store.showMain() }
         Platform.MenuSeparator {}
         Platform.MenuItem {
             text: "Online"; checkable: true; checked: tray.store.myStatus === "online"
@@ -40,6 +40,6 @@ Platform.SystemTrayIcon {
         }
         Platform.MenuSeparator {}
         Platform.MenuItem { text: "Hang Up"; visible: !!tray.store.activeCall; onTriggered: tray.store.hangUp() }
-        Platform.MenuItem { text: "Quit Dialtone"; onTriggered: tray.store.quit() }
+        Platform.MenuItem { text: ("Quit " + tray.store.appName); onTriggered: tray.store.quit() }
     }
 }

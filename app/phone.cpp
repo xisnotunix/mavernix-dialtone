@@ -15,6 +15,9 @@
 #include <QStandardPaths>
 #include <QRegularExpression>
 
+// a number as its digits alone, to compare numbers written differently
+static QString digitsOf(const QString& number);
+
 namespace
 {
 const QString SERVICE = QStringLiteral("org.kde.kdeconnect");
@@ -100,8 +103,20 @@ QVariantMap messageOf(const QVariant& value)
 }
 }
 
-Phone::Phone(QObject* parent) : QObject(parent)
+Phone::Phone(QObject* parent) : QObject(parent), madeUp(!qEnvironmentVariableIsEmpty("DIALTONE_SHOT"))
 {
+    // test pictures show a made-up phone, never the real one's numbers and messages
+    if (madeUp)
+    {
+        names = {{digitsOf(QStringLiteral("+1 555 0100")), QStringLiteral("Mom")},
+            {digitsOf(QStringLiteral("+1 555 0134")), QStringLiteral("Dr. Reed's office")},
+            {digitsOf(QStringLiteral("+1 555 0178")), QStringLiteral("Robin Hayes")}};
+        QTimer::singleShot(0, this, [this] {
+            current = {{QStringLiteral("id"), QStringLiteral("made-up")}, {QStringLiteral("name"), QStringLiteral("My Phone")}};
+            emit deviceChanged();
+        });
+        return;
+    }
     QDBusConnection bus = QDBusConnection::sessionBus();
     // from any device: incoming calls, and conversations as they load or change
     bus.connect(SERVICE, QString(), QStringLiteral("org.kde.kdeconnect.device.telephony"), QStringLiteral("callReceived"),
@@ -141,6 +156,8 @@ QString Phone::path(const QString& plugin) const
 
 void Phone::refresh()
 {
+    if (madeUp)
+        return;
     QDBusInterface daemonInterface(SERVICE, DAEMON_PATH, QStringLiteral("org.kde.kdeconnect.daemon"));
     QDBusReply<QStringList> reachable = daemonInterface.call(QStringLiteral("devices"), true, true);
     const bool there = reachable.isValid();
@@ -196,6 +213,19 @@ void Phone::reply(qint64 thread, const QString& text)
 
 void Phone::loadThreads()
 {
+    if (madeUp)
+    {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        const QList<QStringList> texts{{QStringLiteral("+1 555 0100"), QStringLiteral("Dinner on Sunday?")},
+            {QStringLiteral("+1 555 0178"), QStringLiteral("Got the tickets!")},
+            {QStringLiteral("+1 555 0134"), QStringLiteral("Your appointment is on Tuesday at 10:30.")},
+            {QStringLiteral("+1 555 0192"), QStringLiteral("Your parcel has arrived.")}};
+        for (qsizetype i = 0; i < texts.size(); ++i)
+            emit message({{QStringLiteral("thread"), i + 1}, {QStringLiteral("id"), i + 1}, {QStringLiteral("body"), texts[i][1]},
+                {QStringLiteral("address"), texts[i][0]}, {QStringLiteral("date"), now - i * 3600000},
+                {QStringLiteral("sent"), false}, {QStringLiteral("read"), true}});
+        return;
+    }
     if (current.isEmpty())
         return;
     QDBusInterface conversations(SERVICE, path(), QStringLiteral("org.kde.kdeconnect.device.conversations"));
