@@ -7,7 +7,7 @@ group chats, voice and video calls, screen sharing. With KDE Connect and Bluetoo
 your phone's SMS and calls.
 
 > **Work in progress (0.2).** A personal project put out early: some of it is unfinished and things
-> break. See [State](#state-2026-12-28) before you build it.
+> break. See [State](#state-2026-12-28) before you install it.
 
 **Not affiliated with, endorsed by or sponsored by Microsoft, Skype or Discord.** Skype is a
 trademark of Microsoft; Discord is a trademark of Discord Inc.
@@ -72,6 +72,18 @@ Internet Archive keeps it as Skype's own site served it in January 2013:
 
 `setup.sh` checks that it is the same file (SHA-256
 `e562e6267e57ab1c20780225dc91ab8c492e1bf930246aad1554ba288330bba6`).
+
+## Install on Arch Linux
+
+Download the package from [Releases](https://github.com/xisnotunix/mavernix-dialtone/releases/latest)
+and the Skype image above, then run in the folder they are in:
+
+```sh
+sudo pacman -U ./dialtone-0.2-1-x86_64.pkg.tar.zst
+dialtone-setup Skype_6.1.0.2295.dmg
+```
+
+The second command takes the pictures and sounds out of the image; it is needed once.
 
 ## Build
 

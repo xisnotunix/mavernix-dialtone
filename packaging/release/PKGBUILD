@@ -1,0 +1,48 @@
+# The package of a release: the program and its core, with nothing of Skype's in it. After
+# installing, `dialtone-setup Skype_6.1.0.2295.dmg` adds the pictures and sounds.
+# Build the core first (see README); DIALTONE_CORE_BUILT may name another build of it.
+pkgname=dialtone
+pkgver=0.2
+pkgrel=1
+pkgdesc='Discord with the look of a 2013 Mac messenger'
+arch=(x86_64)
+url='https://github.com/xisnotunix/mavernix-dialtone'
+license=('AGPL-3.0-or-later')
+depends=(alsa-lib glib2 glibc gst-libav gst-plugin-pipewire gst-plugins-bad-libs gst-plugins-base-libs
+         gst-plugins-good gstreamer gtk4 layer-shell-qt libglvnd libpulse
+         libstdc++ qt6-base qt6-declarative qt6-imageformats qt6-multimedia qt6-svg qt6-wayland webkitgtk-6.0 libnotify
+         7zip ffmpeg python-pillow)
+makedepends=(cmake)
+optdepends=('kdeconnect: SMS and calls of your phone'
+            'speech-dispatcher: events spoken aloud'
+            'noto-fonts-emoji: emoji that are not Skype emoticons')
+conflicts=(dialtone-skype)
+options=(!debug)
+_tree=$(cd "$startdir/../.." && pwd)
+
+build() {
+    cmake -S "$_tree/app" -B build -DCMAKE_BUILD_TYPE=Release \
+        -DDIALTONE_DATA_DIR=/usr/share/dialtone -DDIALTONE_CORE_FILE=/usr/lib/dialtone/dialtone-core
+    cmake --build build
+    # Dialtone's own icon, drawn by its own tool
+    rm -rf drawn; mkdir -p drawn/tools; cp "$_tree/tools/make-glyphs.py" drawn/tools/; python3 -I drawn/tools/make-glyphs.py
+}
+
+package() {
+    local share=$pkgdir/usr/share/dialtone
+    install -Dm755 build/dialtone "$pkgdir/usr/bin/dialtone"
+    install -Dm755 "$_tree/packaging/release/dialtone-setup" "$pkgdir/usr/bin/dialtone-setup"
+    install -Dm755 "${DIALTONE_CORE_BUILT:-$_tree/core/serein/target/fast/dialtone-core}" "$pkgdir/usr/lib/dialtone/dialtone-core"
+    install -d "$share/app" "$share/tools"
+    # only what the repository holds
+    git -C "$_tree" ls-files app/qml data tools setup.sh | grep -v fake-core | (cd "$_tree" && cpio -pdm --quiet "$share")
+    find "$share" -type d -exec chmod 755 {} + ; find "$share" -type f -exec chmod 644 {} +; chmod 755 "$share/setup.sh"
+    install -Dm644 drawn/assets/extra/Dialtone.png "$pkgdir/usr/share/pixmaps/dialtone.png"
+    install -d "$pkgdir/usr/share/applications"
+    sed -e 's|^Exec=.*|Exec=/usr/bin/dialtone|' -e 's|^Icon=.*|Icon=dialtone|' \
+        "$_tree/dialtone.desktop.in" > "$pkgdir/usr/share/applications/dialtone.desktop"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" "$_tree/LICENSE" "$_tree"/LICENSES/*
+    # those of the libraries inside the core
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" "$_tree/core/serein/THIRD_PARTY_NOTICES.md"
+    cp -r --no-preserve=ownership "$_tree/core/serein/assets/licenses" "$pkgdir/usr/share/licenses/$pkgname/serein"
+}

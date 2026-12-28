@@ -318,7 +318,9 @@ void Phone::findGateway()
         QStringLiteral("org.ofono.Manager"));
     const QDBusMessage reply = manager.call(QStringLiteral("GetModems"));
     QString found;
-    const QVariantList modems = plain(reply.arguments().value(0)).toList();
+    // without PipeWire's telephony the answer is an error, whose argument is its text and no list
+    const QVariant answer = reply.type() == QDBusMessage::ReplyMessage ? plain(reply.arguments().value(0)) : QVariant();
+    const QVariantList modems = answer.toList();
     if (!modems.isEmpty())
     {
         // [(path, properties)]
@@ -327,15 +329,19 @@ void Phone::findGateway()
         if (found.isEmpty())
         {
             // a{oa{sv}} comes back as a map
-            found = plain(reply.arguments().value(0)).toMap().firstKey();
+            const QVariantMap map = answer.toMap();
+            found = map.isEmpty() ? QString() : map.firstKey();
         }
     }
     else
     {
-        const QVariantMap map = plain(reply.arguments().value(0)).toMap();
+        const QVariantMap map = answer.toMap();
         if (!map.isEmpty())
             found = map.firstKey();
     }
+    // (libdbus ends the program over a path that is none)
+    if (!found.startsWith(QLatin1Char('/')))
+        found.clear();
     if (found != gateway)
     {
         gateway = found;

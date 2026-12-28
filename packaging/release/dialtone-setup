@@ -1,0 +1,14 @@
+#!/bin/sh
+# dialtone-setup Skype_6.1.dmg [Skymu checkout]
+# Takes the pictures, sounds and chat style out of the Skype 6.1 for Mac disk image into the user's
+# own folder, where the installed Dialtone finds them. Downloads nothing.
+set -eu
+[ $# -ge 1 ] && [ -f "$1" ] || { echo "usage: dialtone-setup path/to/Skype_6.1.0.2295.dmg [path/to/Skymu]" >&2; exit 2; }
+image=$(realpath "$1"); [ $# -lt 2 ] || skymu=$(realpath "$2")
+share=/usr/share/dialtone own=${XDG_DATA_HOME:-$HOME/.local/share}/dialtone
+mkdir -p "$own/tools"
+# (copies: the tools write beside themselves)
+cp "$share/setup.sh" "$own/"; cp "$share"/tools/*.py "$own/tools/"
+ln -sfn "$share/app" "$own/app"; ln -sfn "$share/data" "$own/data"
+"$own/setup.sh" "$image" ${skymu:+"$skymu"}
+echo "Dialtone is ready: start it again."
