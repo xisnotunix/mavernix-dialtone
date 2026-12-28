@@ -3,7 +3,6 @@ AddPeoplePopover 1.0 AddPeoplePopover.qml
 AppMenuBar 1.0 AppMenuBar.qml
 CallFullscreenWindow 1.0 CallFullscreenWindow.qml
 CallView 1.0 CallView.qml
-ChatView 1.0 ChatView.qml
 ContactsView 1.0 ContactsView.qml
 ConversationView 1.0 ConversationView.qml
 DialPad 1.0 DialPad.qml

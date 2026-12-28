@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Dialtone's own pictures, drawn into assets/extra (nothing here is taken from anyone's app):
-Dialtone.png: the program's icon. EchoAvatar, CallShareScreen(On), SearchFieldGlass, PrefsGeneral.
+Dialtone.png: the program's icon. EchoAvatar, CallShareScreen(On), SearchFieldGlass, PrefsGeneral,
+PrefsAdvanced.
 chat-style/filetypes: a page for each kind of file sent.
 SourceServers(.png, @2x, Selected): the Servers tab, a stack of three servers, flat
 #6e7887 like SourceContacts/SourceHistory, white when selected.
 """
+import math
 import sys
 from pathlib import Path
 from PIL import Image, ImageChops, ImageDraw, ImageFilter
@@ -49,7 +51,29 @@ def general(scale):
     return image.resize((32 * scale, 32 * scale), Image.LANCZOS)
 
 
+def advanced(scale):
+    """Preferences › Advanced: a gear."""
+    big = 8
+    size = 32 * scale * big
+    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    u = size / 32
+    edge, body = (105, 105, 105, 255), (190, 190, 190, 255)
+    for grow, colour in ((0.7, edge), (0, body)):
+        for tooth in range(10):
+            angle = math.tau * tooth / 10
+            along, across = (math.cos(angle), math.sin(angle)), (-math.sin(angle), math.cos(angle))
+            corners = [(8, -2.3 - grow), (13 + grow, -1.6 - grow), (13 + grow, 1.6 + grow), (8, 2.3 + grow)]
+            draw.polygon([((16 + r * along[0] + w * across[0]) * u, (16 + r * along[1] + w * across[1]) * u) for r, w in corners], fill=colour)
+        draw.ellipse([(6 - grow) * u, (6 - grow) * u, (26 + grow) * u, (26 + grow) * u], fill=colour)
+    draw.ellipse([8.5 * u, 8.5 * u, 23.5 * u, 23.5 * u], fill=(226, 226, 226, 255), outline=(150, 150, 150, 255), width=int(0.6 * u))
+    draw.ellipse([12.2 * u, 12.2 * u, 19.8 * u, 19.8 * u], fill=edge)
+    draw.ellipse([13 * u, 13 * u, 19 * u, 19 * u], fill=(0, 0, 0, 0))
+    return image.resize((32 * scale, 32 * scale), Image.LANCZOS)
+
+
 for scale, suffix in ((1, ""), (2, "@2x")):
+    advanced(scale).save(OUT / ("PrefsAdvanced%s.png" % suffix))
     general(scale).save(OUT / ("PrefsGeneral%s.png" % suffix))
     servers(scale, (110, 120, 135)).save(OUT / ("SourceServers%s.png" % suffix))
     servers(scale, (255, 255, 255)).save(OUT / ("SourceServersSelected%s.png" % suffix))

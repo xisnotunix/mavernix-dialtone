@@ -7,7 +7,7 @@ group chats, voice and video calls, screen sharing. With KDE Connect and Bluetoo
 your phone's SMS and calls.
 
 > **Work in progress (0.2).** A personal project put out early: some of it is unfinished and things
-> break. Releases are source only. See [State](#state-2026-12-28) before you build it.
+> break. See [State](#state-2026-12-28) before you build it.
 
 **Not affiliated with, endorsed by or sponsored by Microsoft, Skype or Discord.** Skype is a
 trademark of Microsoft; Discord is a trademark of Discord Inc.
@@ -84,12 +84,9 @@ Needs Qt 6 (Quick, Multimedia, DBus), LayerShellQt, CMake, Rust, and for the set
 core/get-serein.sh                    # downloads Serein, applies core/serein.patch
 (cd core/serein && cargo build --profile fast -p dialtone-core)
 
-cmake -S app -B app/build -DDIALTONE_WEB_CHAT=OFF && cmake --build app/build
+cmake -S app -B app/build && cmake --build app/build
 app/build/dialtone
 ```
-
-`DIALTONE_WEB_CHAT=OFF` draws conversations natively. `ON` shows them as Skype's own web page in Qt
-WebEngine, as 0.1 did; it needs that module and takes far more memory.
 
 `setup.sh` takes a checkout of [Skymu](https://github.com/TheSkymuTeam/Skymu) as an optional second
 argument, for emoticons newer than Skype 6's. For a launcher:
@@ -98,18 +95,9 @@ argument, for emoticons newer than Skype 6's. For a launcher:
 sed "s|@DIR@|$PWD|" dialtone.desktop.in > ~/.local/share/applications/dialtone.desktop
 ```
 
-The launcher also gives the menu bar and the Dock the program's name. On Mavernix, add
-`"dialtone"` to `joined_tool_bar_apps` in `~/.config/mavernix/plain.json` so that the title bar and
-the strip under it are one, as they were in Skype 6; it takes effect at the next login.
-
-Dialtone runs from this folder. `packaging/arch` makes an Arch package of it for your own computers;
-what `setup.sh` took from Skype is inside, so don't pass that package on.
-
 The program calls itself Dialtone. If you would rather see the old name and icon on your own
 computer, tick Preferences › General › "Use Skype's name and icon": it changes the windows, menus,
 menu bar, notifications and the launcher.
-
-To try the window without Discord: `DIALTONE_CORE=$PWD/tools/fake-core.py app/build/dialtone`
 
 ## How it fits together
 

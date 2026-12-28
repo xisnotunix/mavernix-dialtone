@@ -52,7 +52,16 @@ static void note(const QByteArray& text)
 
 QString dataFolder()
 {
-    return qEnvironmentVariable("DIALTONE_DATA", QStringLiteral(DIALTONE_PROJECT_DIR));
+    const QString chosen = qEnvironmentVariable("DIALTONE_DATA");
+    if (!chosen.isEmpty())
+        return chosen;
+    // a package without Skype's files: dialtone-setup put them in the user's own folder, beside
+    // links to the package's app and data
+    const QString made = QStringLiteral("/assets/emoticons.json");
+    const QString own = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/dialtone");
+    if (!QFile::exists(QStringLiteral(DIALTONE_PROJECT_DIR) + made) && QFile::exists(own + made))
+        return own;
+    return QStringLiteral(DIALTONE_PROJECT_DIR);
 }
 
 // dialtone-core: DIALTONE_CORE if set, else the release build in the project's Serein tree,
@@ -272,8 +281,9 @@ void Core::showAs(const QString& name, const QString& iconPath)
 {
     shownName = name;
     shownIcon = iconPath;
-    // an AppImage's pictures are gone once it closes, so the desktop's entries stay as they are
-    if (!qEnvironmentVariableIsEmpty("APPIMAGE"))
+    // an AppImage's pictures are gone once it closes, so the desktop's entries stay as they are;
+    // a test run (DIALTONE_SHOT) has settings of its own and must not rename the user's launcher
+    if (!qEnvironmentVariableIsEmpty("APPIMAGE") || !qEnvironmentVariableIsEmpty("DIALTONE_SHOT"))
         return;
     renameEntry(QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation) + QStringLiteral("/dialtone.desktop"), name, iconPath);
     renameEntry(autostartFile(), name, iconPath);

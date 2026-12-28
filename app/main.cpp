@@ -17,9 +17,6 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QUrl>
-#ifdef DIALTONE_WEB_CHAT
-#include <QtWebEngineQuick/qtwebenginequickglobal.h>
-#endif
 
 // "image://theme/NAME": the desktop's icon theme (Sea Lion's set), e.g. for the Preferences panes
 class ThemeIconProvider : public QQuickImageProvider
@@ -38,13 +35,6 @@ class ThemeIconProvider : public QQuickImageProvider
 
 int main(int argc, char** argv)
 {
-#ifdef DIALTONE_WEB_CHAT
-    // must come before the application exists
-    QtWebEngineQuick::initialize();
-    const bool webChat = true;
-#else
-    const bool webChat = false;
-#endif
     QGuiApplication app(argc, argv);
     // letters drawn by the system (FreeType) and not from the scaled shapes Qt Quick keeps for the
     // graphics card: those come out soft at 11 to 13 pixels
@@ -94,7 +84,6 @@ int main(int argc, char** argv)
     engine.rootContext()->setContextProperty(QStringLiteral("phone"), &phone);
     engine.rootContext()->setContextProperty(QStringLiteral("projectUrl"),
                                              QUrl::fromLocalFile(project.absolutePath() + QLatin1Char('/')));
-    engine.rootContext()->setContextProperty(QStringLiteral("webChat"), webChat);
 #ifdef DIALTONE_SKYPE_NAME
     engine.rootContext()->setContextProperty(QStringLiteral("skypeBuild"), true);
 #else
@@ -109,6 +98,7 @@ int main(int argc, char** argv)
     engine.rootContext()->setContextProperty(QStringLiteral("startPage"), qEnvironmentVariable("DIALTONE_PAGE"));
     engine.rootContext()->setContextProperty(QStringLiteral("shotWindow"), qEnvironmentVariable("DIALTONE_SHOT_WINDOW"));
     // without the pictures setup.sh takes from Skype there is nothing to show: say what to do
+    engine.rootContext()->setContextProperty(QStringLiteral("installed"), !QStringLiteral(DIALTONE_CORE_FILE).isEmpty());
     if (!QFile::exists(project.filePath(QStringLiteral("assets/emoticons.json"))))
     {
         engine.load(QUrl::fromLocalFile(project.filePath(QStringLiteral("app/qml/Missing.qml"))));

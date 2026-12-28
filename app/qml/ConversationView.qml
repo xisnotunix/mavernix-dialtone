@@ -301,8 +301,7 @@ Rectangle {
     }
 
     // --- the chat
-    // Its page is a whole Chromium renderer (about 200 MB), so it is there only while it can be
-    // seen: a minute after the window hides, or another page shows, it is let go, and it is made
+    // It is there only while it can be seen, so that its pictures leave the memory: a minute after the window hides, or another page shows, it is let go, and it is made
     // again from the kept messages when the conversation comes back.
     Loader {
         id: chat
@@ -313,10 +312,7 @@ Rectangle {
         y: view.inCall ? callPanel.height : header.height
         width: parent.width - (members.visible ? members.width : 0)
         height: parent.height - y - input.height - replyBar.height
-        // by name, so that a build without WebEngine never loads its library
-        // (a build from before the choice existed has no webChat: it is a web one)
-        readonly property url chatSource: typeof webChat === "undefined" || webChat ? "ChatView.qml" : "NativeChatView.qml"
-        onActiveChanged: if (active) setSource(chatSource, { store: view.store }); else source = ""
+        onActiveChanged: if (active) setSource("NativeChatView.qml", { store: view.store }); else source = ""
         Binding {
             target: chat.item
             property: "channel"

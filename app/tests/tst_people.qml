@@ -7,7 +7,6 @@ import "../qml"
 Item {
     id: root
     width: 850; height: 600
-    readonly property bool webChat: false
     readonly property string projectUrl: Qt.resolvedUrl("../../")
     readonly property string shotWindow: ""
     readonly property string shotPath: ""

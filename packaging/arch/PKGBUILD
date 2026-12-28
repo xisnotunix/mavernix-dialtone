@@ -18,7 +18,7 @@ options=(!debug)
 _tree=$(cd "$startdir/../.." && pwd)
 
 build() {
-    cmake -S "$_tree/app" -B build -DCMAKE_BUILD_TYPE=Release -DDIALTONE_WEB_CHAT=OFF -DDIALTONE_SKYPE_NAME=ON \
+    cmake -S "$_tree/app" -B build -DCMAKE_BUILD_TYPE=Release -DDIALTONE_SKYPE_NAME=ON \
         -DDIALTONE_DATA_DIR=/usr/share/dialtone -DDIALTONE_CORE_FILE=/usr/lib/dialtone/dialtone-core
     cmake --build build
 }
@@ -30,8 +30,6 @@ package() {
     install -d "$share/app"
     cp -r --no-preserve=ownership "$_tree/app/qml" "$share/app/qml"
     cp -r --no-preserve=ownership "$_tree/assets" "$_tree/chat-style" "$_tree/data" "$share/"
-    # the browser's chat isn't in this build
-    rm -f "$share/app/qml/ChatView.qml"; sed -i '/^ChatView /d' "$share/app/qml/qmldir"
     find "$share" -type d -exec chmod 755 {} + ; find "$share" -type f -exec chmod 644 {} +
     install -d "$pkgdir/usr/share/applications"
     sed -e 's|^Name=.*|Name=Skype|' -e 's|^Exec=.*|Exec=/usr/bin/dialtone|' \
