@@ -5,7 +5,12 @@
 *.app/
 
 /app/build/
+/app/build-native/
 /core/serein/
 __pycache__/
 .venv/
 *.log
+/dist/
+/packaging/arch/src/
+/packaging/arch/pkg/
+*.pkg.tar.*

@@ -177,6 +177,9 @@ Rectangle {
                         id: pill
                         anchors.horizontalCenter: parent.horizontalCenter
                         y: parent.height - 16 - 28
+                        TapHandler {
+                            onTapped: { personMenu.entries = stage.store.personEntries(groupTile.person); personMenu.popupAt(pill, 0, pill.height + 1) }
+                        }
                         Image { source: stage.store.image("ParticipantPillCallLeft") }
                         Image {
                             source: stage.store.image("ParticipantPillCallMiddle")
@@ -212,6 +215,8 @@ Rectangle {
             }
         }
     }
+
+    MacMenu { id: personMenu; parent: stage; width: 180 }
 
     // under one person: their name (Helvetica 16) and the time (12), white; for a group only
     // while it rings or fails

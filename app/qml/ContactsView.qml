@@ -11,7 +11,9 @@ Rectangle {
 
     required property var store
     property string filter: ""
-    property string show: "all"      // "online" or "all"
+    property string show: "all"      // "online", "all" or "list:N"
+    readonly property var list: show.startsWith("list:") ? (store.lists[Number(show.slice(5))] ?? null) : null
+    onListChanged: if (!list && show.startsWith("list:")) Qt.callLater(() => { if (!view.list) view.show = "all" })
     readonly property bool grid: store.prefs.contactsGrid
 
     color: "white"
@@ -19,10 +21,10 @@ Rectangle {
 
     readonly property var people: {
         const wanted = filter.toLowerCase()
-        const echo = wanted === "" || store.echo.name.toLowerCase().includes(wanted) ? [store.echo] : []
+        const echo = list ? [] : wanted === "" || store.echo.name.toLowerCase().includes(wanted) ? [store.echo] : []
         return echo.concat(store.friends
             .filter(f => wanted === "" || f.name.toLowerCase().includes(wanted) || (f.username ?? "").toLowerCase().includes(wanted))
-            .filter(f => show === "all" || store.presenceOf(f.id) !== "offline")
+            .filter(f => list ? list.members.includes(f.id) : show !== "online" || store.presenceOf(f.id) !== "offline")
             .slice().sort((a, b) => a.name.localeCompare(b.name)))
     }
     function statusText(friend) {
@@ -36,10 +38,39 @@ Rectangle {
         function onAddContactAsked() { addContact.open() }
     }
     function openWith(friend) {
-        if (friend.id === store.echoId) { store.open(store.echoId); return }
-        const conversation = store.conversations.find(c => c.kind === "direct" && c.recipients[0]?.id === friend.id)
-        if (conversation) store.open(conversation.id)
+        store.messagePerson(friend.id)
     }
+    // a contact's menu, and the lists they can be put in
+    function contactMenu(friend, item, x, y) {
+        menu.entries = store.personEntries(friend).concat(friend.id === store.echoId ? [] : ["-",
+            { text: "Add to List…", action: () => listMenu.openFor(friend, item, x, y) }])
+        menu.popupAt(item, x, y)
+    }
+    MacMenu { id: menu; parent: view; width: 180 }
+    MacMenu {
+        id: listMenu
+        parent: view
+        width: 200
+        function openFor(friend, item, x, y) {
+            entries = view.store.lists.map((l, i) => ({ text: l.name, checked: l.members.includes(friend.id), action: () => view.store.toggleInList(i, friend.id) }))
+                .concat(view.store.lists.length ? ["-"] : [])
+                .concat([{ text: "New List…", action: () => view.newList([friend.id]) }])
+            popupAt(item, x, y)
+        }
+    }
+    function newList(members) {
+        sheet.ask("Enter list name:", "Untitled List", "OK", name => { store.addList(name, members); show = "list:" + (store.lists.length - 1) })
+    }
+    function listEntries(index) {
+        const name = store.lists[index].name
+        return [
+            { text: "Rename…", action: () => sheet.ask("Rename “" + name + "”:", name, "Rename", text => store.renameList(index, text)) },
+            { text: "Delete…", action: () => sheet.confirm("Are you sure you want to delete the list “" + name + "”?",
+                store.lists[index].members.length ? "Deleting this list will not delete any of its contacts." : "This will permanently delete the list from your contacts.",
+                "Delete", () => { show = "all"; store.removeList(index) }) }
+        ]
+    }
+    MacSheet { id: sheet; parent: view; store: view.store }
 
     // --- the filter bar
     // ContactGroupHeaderView (reference/vm/fake): 49 high, a light grey gradient over a #ccc line
@@ -52,11 +83,25 @@ Rectangle {
             GradientStop { position: 1; color: "#f1f1f1" }
         }
         Row {
+            id: bar
             x: 14
             anchors.verticalCenter: parent.verticalCenter
             spacing: 4
+            readonly property var all: [{ id: "online", title: "Online" }, { id: "all", title: "All" }]
+                .concat(view.store.lists.map((l, i) => ({ id: "list:" + i, title: l.name })))
+            // as many as fit before Add Contact; the rest under "more lists"
+            FontMetrics { id: measure; font.family: view.uiFont; font.pixelSize: 12; font.bold: true }
+            readonly property int fit: {
+                let used = 0
+                const room = view.width - 14 - 210 - 34
+                for (let i = 0; i < all.length; i++) {
+                    used += Math.ceil(measure.advanceWidth(all[i].title)) + 24
+                    if (used > room) return Math.max(2, i)
+                }
+                return all.length
+            }
             Repeater {
-                model: [{ id: "online", title: "Online" }, { id: "all", title: "All" }]
+                model: bar.all.slice(0, bar.fit)
                 Rectangle {
                     required property var modelData
                     readonly property bool chosen: view.show === modelData.id
@@ -72,7 +117,34 @@ Rectangle {
                         font.family: view.uiFont; font.pixelSize: 12; font.bold: true
                         color: parent.chosen ? "white" : "#333"
                     }
-                    MouseArea { anchors.fill: parent; onClicked: view.show = modelData.id }
+                    MouseArea {
+                        anchors.fill: parent
+                        acceptedButtons: Qt.LeftButton | Qt.RightButton
+                        onClicked: mouse => {
+                            if (mouse.button === Qt.LeftButton) { view.show = modelData.id; return }
+                            if (!modelData.id.startsWith("list:")) return
+                            menu.entries = view.listEntries(Number(modelData.id.slice(5)))
+                            menu.popupAt(parent, 0, parent.height + 4)
+                        }
+                    }
+                }
+            }
+            // the lists that don't fit
+            Text {
+                id: more
+                visible: bar.fit < bar.all.length
+                height: 18
+                leftPadding: 4; rightPadding: 4
+                verticalAlignment: Text.AlignVCenter
+                text: "»"
+                font.family: view.uiFont; font.pixelSize: 15
+                color: "#333"
+                MouseArea {
+                    anchors.fill: parent
+                    onClicked: {
+                        listMenu.entries = bar.all.slice(bar.fit).map(l => ({ text: l.title, checked: view.show === l.id, action: () => view.show = l.id }))
+                        listMenu.popupAt(more, 0, more.height + 4)
+                    }
                 }
             }
         }
@@ -286,7 +358,11 @@ Rectangle {
                 font.family: view.uiFont; font.pixelSize: 11
                 color: "#929292"
             }
-            MouseArea { anchors.fill: frame; onDoubleClicked: view.openWith(tile.modelData); onClicked: view.openWith(tile.modelData) }
+            MouseArea {
+                anchors.fill: frame
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: mouse => mouse.button === Qt.RightButton ? view.contactMenu(tile.modelData, frame, mouse.x, mouse.y) : view.openWith(tile.modelData)
+            }
         }
     }
 
@@ -327,7 +403,11 @@ Rectangle {
                 text: view.statusText(line.modelData)
                 font.family: view.uiFont; font.pixelSize: 11; color: "#8a8a8a"
             }
-            MouseArea { anchors.fill: parent; onClicked: view.openWith(line.modelData) }
+            MouseArea {
+                anchors.fill: parent
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
+                onClicked: mouse => mouse.button === Qt.RightButton ? view.contactMenu(line.modelData, line, mouse.x, mouse.y) : view.openWith(line.modelData)
+            }
         }
     }
 }

@@ -17,6 +17,10 @@ Rectangle {
     readonly property var current: store.conversation(store.openChannel)
     readonly property bool group: current?.kind === "group"
     readonly property bool channel: current?.kind === "channel"
+    readonly property bool forum: channel && store.isForum(store.openChannel)
+    readonly property int posts: forum && store.forum?.channel === store.openChannel ? store.forum.posts.length : 0
+    // a server's text channel, where threads can be started
+    readonly property bool threaded: channel && !forum && !current.parent && [0, 5].includes(current.channelKind)
     // this conversation's call, shown at the top in place of the header
     readonly property bool inCall: !!store.activeCall && store.activeCall.channel === store.openChannel
     property bool showPeople: false
@@ -57,7 +61,8 @@ Rectangle {
         visible: !view.inCall
         width: parent.width
         // ConversationHeaderView (reference/vm/fake): 76 high, #f2f2f2 to #e6e6e6, a #b4b4b4 line
-        height: 77 + (people.visible ? people.height + 8 : 0)
+        // with its people shown: a dotted line under the name, the pills 13 below it (125 in all)
+        height: 77 + (people.visible ? people.height + 26 : 0)
         gradient: Gradient {
             GradientStop { position: 0; color: "#f2f2f2" }
             GradientStop { position: 1; color: "#e6e6e6" }
@@ -119,13 +124,14 @@ Rectangle {
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: view.group ? (view.showPeople ? "▼ " : "▶ ") + (view.current.recipients.length + 1) + " people"
-                      : view.channel ? view.current.server.name + "   " + (view.showPeople ? "◀ Hide members" : "▶ Members")
+                      : view.forum ? view.current.server.name + "      " + (view.posts === 1 ? "1 post" : view.posts + (view.store.forum?.more ? "+" : "") + " posts")
+                      : view.channel ? view.current.server.name + (view.current.parent ? "  ›  #" + view.current.parent.name : "") + "   " + (view.showPeople ? "◀ Hide members" : "▶ Members")
                       : view.store.moodOf(view.current)
                 font.family: view.uiFont; font.pixelSize: 11
                 color: "#6c6c6c"
                 MouseArea {
                     anchors.fill: parent
-                    enabled: view.group || view.channel
+                    enabled: view.group || view.channel && !view.forum
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: view.showPeople = !view.showPeople
                 }
@@ -135,18 +141,19 @@ Rectangle {
         // the round + (add people) and the green Video Call pill with its menu
         Image {
             id: plus
-            anchors.right: callPill.left; anchors.rightMargin: 8
+            anchors.right: callPill.visible ? callPill.left : parent.right; anchors.rightMargin: callPill.visible ? 8 : 12
             y: 23
             source: view.store.image(plusArea.pressed || addPeople.visible ? "PlusButtonDown" : "PlusButton")
-            opacity: view.channel || view.current?.echo ? 0.5 : 1
+            visible: !view.forum
+            opacity: view.channel && !view.threaded || view.current?.echo ? 0.5 : 1
             MouseArea {
                 id: plusArea
                 anchors.fill: parent
-                enabled: !view.channel && !view.current?.echo
-                onClicked: addPeople.open()
+                enabled: (!view.channel || view.threaded) && !view.current?.echo
+                onClicked: if (view.threaded) threadMenu.popupAt(plus, plus.width - threadMenu.width, plus.height + 2); else addPeople.open()
             }
             ToolTip.visible: plusHover.hovered && !addPeople.visible
-            ToolTip.text: "Add people"
+            ToolTip.text: view.threaded ? "Threads" : "Add people"
             HoverHandler { id: plusHover }
             AddPeoplePopover {
                 id: addPeople
@@ -158,6 +165,7 @@ Rectangle {
         }
         Row {
             id: callPill
+            visible: !view.channel || [2, 13].includes(view.current.channelKind)
             anchors.right: parent.right; anchors.rightMargin: 8
             y: 23
             // LargeTitledCallPopUpButton (reference/vm/fake): the phone, the title 14 in, a split,
@@ -179,29 +187,83 @@ Rectangle {
                 }
             }
             Image { source: view.store.image("LargeCallPillSplit") }
-            Image { source: view.store.image("LargeCallPillRightMenu") }
+            Image { id: pillArrow; source: view.store.image("LargeCallPillRightMenu" + (arrowArea.pressed || callMenu.visible ? "Down" : "")) }
         }
         // the pill calls; while this conversation is in a call, it opens the call
         MouseArea {
             anchors.fill: callPill
+            visible: callPill.visible
             onClicked: {
                 if (view.store.activeCall && view.store.activeCall.channel === view.store.openChannel) view.store.page = "call"
                 else view.store.startCall(view.store.openChannel)
             }
         }
+        // its arrow: a video call, or a voice one (reference/20: 111 wide, right under the pill)
+        MouseArea {
+            id: arrowArea
+            anchors.right: callPill.right
+            y: callPill.y
+            width: pillArrow.width + 2; height: callPill.height
+            visible: callPill.visible
+            enabled: !view.store.activeCall
+            onClicked: callMenu.popupAt(callPill, callPill.width - callMenu.width, callPill.height)
+        }
+        MacMenu {
+            id: callMenu
+            parent: view
+            width: 111
+            entries: [
+                { text: "Video Call", enabled: !view.current?.echo && !view.current?.sms, action: () => view.store.startVideoCall(view.store.openChannel) },
+                { text: "Call", action: () => view.store.startCall(view.store.openChannel) }
+            ]
+        }
+        PillButton {
+            visible: view.forum
+            anchors.right: parent.right; anchors.rightMargin: 12
+            y: 27
+            store: view.store
+            label: "New Post"
+            active: view.store.forum?.can_post === true
+            onClicked: forumPage.item.writePost()
+        }
+        // the round + of a channel: its threads, and a new one
+        MacMenu {
+            id: threadMenu
+            parent: view
+            width: 230
+            entries: [{ text: "New Thread…", action: () => view.askThread(null) }].concat((view.store.threads[view.store.openChannel] ?? []).length ? ["-"] : [],
+                (view.store.threads[view.store.openChannel] ?? []).slice(0, 15).map(t => ({ text: t.name, action: () => view.store.open(t.id) })))
+        }
+        MacMenu {
+            id: personMenu
+            parent: view
+            width: 180
+        }
 
+        Row {
+            visible: people.visible
+            x: 13; y: 76
+            Repeater {
+                model: people.visible ? Math.ceil((header.width - 27) / 2) : 0
+                Item { width: 2; height: 1; Rectangle { width: 1; height: 1; color: "#b0b0b0" } }
+            }
+        }
         // the people of a group, as blue pills (ParticipantPillChat*)
         Flow {
             id: people
             visible: view.group && view.showPeople
             // (a channel's people go in the panel on the right)
-            x: 14; y: 66
+            x: 13; y: 89
             width: parent.width - 28
-            spacing: 6
+            spacing: 5
             Repeater {
                 model: view.group ? view.current.recipients : []
                 Row {
+                    id: personPill
                     required property var modelData
+                    TapHandler {
+                        onTapped: { personMenu.entries = view.store.personEntries(personPill.modelData); personMenu.popupAt(personPill, 0, personPill.height + 1) }
+                    }
                     Image { source: view.store.image("ParticipantPillChatLeft") }
                     Image {
                         source: view.store.image("ParticipantPillChatMiddle")
@@ -217,9 +279,18 @@ Rectangle {
                             }
                             Text {
                                 anchors.verticalCenter: parent.verticalCenter
-                                text: modelData.name + "  ▾"
-                                font.family: view.uiFont; font.pixelSize: 11
-                                color: "#1d3f6e"
+                                text: modelData.name
+                                font.family: view.uiFont; font.pixelSize: 12
+                                color: "black"
+                            }
+                            Canvas {
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 8; height: 5
+                                onPaint: {
+                                    const c = getContext("2d")
+                                    c.fillStyle = "black"
+                                    c.beginPath(); c.moveTo(0, 0); c.lineTo(8, 0); c.lineTo(4, 5); c.closePath(); c.fill()
+                                }
                             }
                         }
                     }
@@ -242,10 +313,19 @@ Rectangle {
         y: view.inCall ? callPanel.height : header.height
         width: parent.width - (members.visible ? members.width : 0)
         height: parent.height - y - input.height - replyBar.height
-        sourceComponent: ChatView {
-            store: view.store
-            channel: view.store.page === "conversation" ? view.store.openChannel : ""
-            onMessageMenu: (message, selection, link, at) => {
+        // by name, so that a build without WebEngine never loads its library
+        // (a build from before the choice existed has no webChat: it is a web one)
+        readonly property url chatSource: typeof webChat === "undefined" || webChat ? "ChatView.qml" : "NativeChatView.qml"
+        onActiveChanged: if (active) setSource(chatSource, { store: view.store }); else source = ""
+        Binding {
+            target: chat.item
+            property: "channel"
+            value: view.store.page === "conversation" ? view.store.openChannel : ""
+            when: chat.item !== null
+        }
+        Connections {
+            target: chat.item
+            function onMessageMenu(message, selection, link, at) {
                 messageMenu.message = message
                 messageMenu.selection = selection
                 messageMenu.link = link
@@ -302,6 +382,24 @@ Rectangle {
         onAccepted: { for (const url of selectedFiles) view.store.sendFile(view.sendingTo, url.toString(), ""); view.sendingTo = "" }
     }
 
+    // a new thread's name; from a message, or on its own
+    MacSheet { id: threadSheet; parent: view; store: view.store }
+    function askThread(message) {
+        const channel = store.openChannel
+        const words = (message?.text ?? "").replace(/\s+/g, " ").trim().slice(0, 40)
+        threadSheet.ask("Enter thread name:", words, "OK", name => store.newThread(channel, name, message?.id))
+    }
+    // a forum: its posts, in place of the chat and the message field
+    Loader {
+        id: forumPage
+        z: 1
+        active: view.forum
+        x: 0; y: header.height
+        width: parent.width; height: parent.height - y
+        source: active ? "ForumView.qml" : ""
+        onLoaded: item.store = view.store
+    }
+
     // a message's menu: Reply, Quote, Edit and Remove for your own, Copy
     MacMenu {
         id: messageMenu
@@ -315,6 +413,7 @@ Rectangle {
               action: () => { view.store.editing = null; view.store.replying = messageMenu.message; field.forceActiveFocus() } },
             { text: "Add Reaction…", enabled: real,
               action: () => { reactionPicker.message = messageMenu.message; reactionPicker.x = messageMenu.x; reactionPicker.y = Math.max(0, messageMenu.y - 120); reactionPicker.open() } },
+            { text: "Start Thread…", visible: view.threaded, enabled: real && !message.thread, action: () => view.askThread(messageMenu.message) },
         { text: "Quote", enabled: !!message,
               action: () => {
                   const said = messageMenu.selection || messageMenu.message.text || ""

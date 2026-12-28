@@ -8,6 +8,10 @@
 #include <QProcess>
 #include <QVariantMap>
 
+// the folder with app/qml, assets, chat-style and data: DIALTONE_DATA (an AppImage's, unpacked
+// where it was started), else the one it was built for
+QString dataFolder();
+
 class Core : public QObject
 {
     Q_OBJECT
@@ -26,6 +30,8 @@ class Core : public QObject
     Q_INVOKABLE QString readText(const QString& relativePath) const;
     // a notification of the desktop (Notification Center), with a picture file if given
     Q_INVOKABLE void notify(const QString& title, const QString& body, const QString& iconPath) const;
+    // says it aloud (speech-dispatcher), for Notifications › Details
+    Q_INVOKABLE void speak(const QString& text) const;
     // moves a panel held to the screen's top right corner (layer shell) to this distance from
     // the right and top edges: how the incoming call panel is dragged about
     Q_INVOKABLE void placeLayer(QObject* window, int right, int top) const;

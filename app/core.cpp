@@ -50,6 +50,11 @@ static void note(const QByteArray& text)
     file.flush();
 }
 
+QString dataFolder()
+{
+    return qEnvironmentVariable("DIALTONE_DATA", QStringLiteral(DIALTONE_PROJECT_DIR));
+}
+
 // dialtone-core: DIALTONE_CORE if set, else the release build in the project's Serein tree,
 // else one on PATH
 static QString corePath()
@@ -57,6 +62,8 @@ static QString corePath()
     const QString chosen = qEnvironmentVariable("DIALTONE_CORE");
     if (!chosen.isEmpty())
         return chosen;
+    if (QFile::exists(QStringLiteral(DIALTONE_CORE_FILE)))
+        return QStringLiteral(DIALTONE_CORE_FILE);
     // the newer of the quick development build (profile "fast") and the release build
     QString newest;
     for (const char* profile : {"fast", "release"})
@@ -148,7 +155,7 @@ void Core::readLines()
 
 QString Core::readText(const QString& relativePath) const
 {
-    QFile file(QDir(QStringLiteral(DIALTONE_PROJECT_DIR)).filePath(relativePath));
+    QFile file(QDir(dataFolder()).filePath(relativePath));
     if (!file.open(QIODevice::ReadOnly))
         return {};
     return QString::fromUtf8(file.readAll());
@@ -161,6 +168,12 @@ void Core::notify(const QString& title, const QString& body, const QString& icon
         arguments << QStringLiteral("-i") << iconPath;
     arguments << title << body;
     QProcess::startDetached(QStringLiteral("notify-send"), arguments);
+}
+
+void Core::speak(const QString& text) const
+{
+    if (!text.trimmed().isEmpty())
+        QProcess::startDetached(QStringLiteral("spd-say"), {QStringLiteral("--"), text.left(200)});
 }
 
 void Core::placeLayer(QObject* window, int right, int top) const
@@ -259,6 +272,9 @@ void Core::showAs(const QString& name, const QString& iconPath)
 {
     shownName = name;
     shownIcon = iconPath;
+    // an AppImage's pictures are gone once it closes, so the desktop's entries stay as they are
+    if (!qEnvironmentVariableIsEmpty("APPIMAGE"))
+        return;
     renameEntry(QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation) + QStringLiteral("/dialtone.desktop"), name, iconPath);
     renameEntry(autostartFile(), name, iconPath);
 }
@@ -276,6 +292,15 @@ void Core::setAutostart(bool on) const
         return;
     }
     QDir().mkpath(QFileInfo(autostartFile()).path());
+    // an AppImage starts itself, from wherever it is kept
+    const QString image = qEnvironmentVariable("APPIMAGE");
+    if (!image.isEmpty())
+    {
+        QFile file(autostartFile());
+        if (file.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Truncate))
+            file.write(QStringLiteral("[Desktop Entry]\nType=Application\nName=%1\nExec=\"%2\"\n").arg(shownName, image).toUtf8());
+        return;
+    }
     // the launcher's own entry, so it starts the same program
     const QString launcher = QStandardPaths::locate(QStandardPaths::ApplicationsLocation, QStringLiteral("dialtone.desktop"));
     QFile::remove(autostartFile());

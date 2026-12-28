@@ -22,15 +22,15 @@ Window {
         { id: "messaging", title: "Messaging", icon: store.image("PrefsIconMessages") },
         { id: "notifications", title: "Notifications", icon: store.image("PrefsIconAlerts") },
         { id: "av", title: "Audio/Video", icon: store.image("PrefsIconAV") },
-        { id: "advanced", title: "Advanced", icon: "image://theme/preferences-system" },
+        { id: "advanced", title: "Advanced", icon: store.extra("PrefsAdvanced") },
     ]
     readonly property var current: panes.find(p => p.id === pane) ?? (pane === "about" ? { id: "about", title: ("About " + window.store.appName) } : panes[0])
 
     title: current.title
-    width: 560
+    width: 600
     height: 420
-    minimumWidth: 560
-    maximumWidth: 560
+    minimumWidth: 600
+    maximumWidth: 600
     color: "#ececec"
     readonly property string uiFont: Theme.ui
 
@@ -78,6 +78,14 @@ Window {
             }
         }
     }
+
+    MacMenu { id: picker; parent: window.contentItem }
+    // Skype's sounds, by its own names for them
+    readonly property var sounds: ["Authorisation Request Received", "Busy", "Call Error 1", "Call Error 2", "Call Waiting", "Connection",
+        "Contact Available", "Contact Unavailable", "Contacts Received", "File Transfer Complete", "File Transfer Failed",
+        "First Message Received", "Hangup", "Hold Call", "Incoming Call", "Incoming File Transfer", "Login", "Logout",
+        "Message Received", "Message Sent", "New User", "Outgoing Call", "Remote Hangup", "Resume Call", "Touch Tone Dial Up", "TripleBeep", "Voicemail"]
+    function soundTitle(name) { return { "Login": "Sign In", "Logout": "Sign Out", "Hangup": "Hang Up", "Remote Hangup": "Remote Hang Up" }[name] ?? name }
 
     // a Mac check box: a small white rounded square, a check when on
     component Check: Item {
@@ -242,15 +250,113 @@ Window {
                         onToggled: on => window.store.prefs.soundAvailability = on
                     }
                 }
-                Text {
+                // Details (AlertsPreferencesView.nib, reference/vm/06-prefs-5b): what one event does
+                Item {
+                    id: details
                     visible: window.tab === "details"
-                    anchors.centerIn: parent
-                    width: parent.width - 60
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                    text: "Per-event settings (which messages, which friends) come later."
-                    font.family: window.uiFont; font.pixelSize: 12
-                    color: "#777"
+                    anchors.fill: parent
+                    property string chosen: "signIn"
+                    readonly property var state: { window.store.eventChanges; return window.store.eventState(chosen) }
+                    function change(what) { window.store.changeEvent(chosen, what) }
+                    readonly property string horn: window.store.image("PlaySound")
+
+                    component Pop: Rectangle {
+                        id: pop
+                        property string label
+                        property string icon: ""
+                        signal pressed()
+                        width: 244; height: 21
+                        radius: 4
+                        border.color: "#9a9a9a"
+                        opacity: enabled ? 1 : 0.5
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: "#ffffff" }
+                            GradientStop { position: 1; color: "#ececec" }
+                        }
+                        Image { visible: pop.icon !== ""; x: 7; anchors.verticalCenter: parent.verticalCenter; source: pop.icon }
+                        Text {
+                            x: pop.icon !== "" ? 24 : 8; anchors.verticalCenter: parent.verticalCenter
+                            width: parent.width - x - 20; elide: Text.ElideRight
+                            text: pop.label
+                            font.family: window.uiFont; font.pixelSize: 13
+                        }
+                        Text { x: parent.width - width - 7; anchors.verticalCenter: parent.verticalCenter; text: "⬍"; font.pixelSize: 11; color: "#444" }
+                        MouseArea { anchors.fill: parent; onClicked: pop.pressed() }
+                    }
+                    component Horn: Image {
+                        signal pressed()
+                        source: details.horn
+                        MouseArea { anchors.fill: parent; anchors.margins: -3; onClicked: parent.pressed() }
+                    }
+
+                    Text { x: 23; width: 130; y: 32; horizontalAlignment: Text.AlignRight; text: "Event:"; font.family: window.uiFont; font.pixelSize: 13 }
+                    Pop {
+                        id: eventPop
+                        x: 158; y: 29
+                        label: details.state.title
+                        icon: details.state.play ? details.horn : ""
+                        onPressed: {
+                            picker.width = 270
+                            picker.entries = window.store.events.map(e => e === "-" ? "-" : {
+                                text: e.title, checked: e.id === details.chosen,
+                                icon: window.store.eventState(e.id).play ? details.horn : window.store.image("PlaySoundEmpty"),
+                                action: () => details.chosen = e.id })
+                            picker.popupAt(eventPop, -20, -8)
+                        }
+                    }
+
+                    Horn { x: 40; y: 73; onPressed: window.store.play(details.state.sound) }
+                    Check { x: 58; y: 71; text: "Play sound:"; checked: details.state.play; onToggled: on => details.change({ play: on }) }
+                    Pop {
+                        id: soundPop
+                        x: 158; y: 70
+                        enabled: details.state.play
+                        label: window.soundTitle(details.state.sound)
+                        onPressed: {
+                            picker.width = 270
+                            picker.entries = window.sounds.map(s => ({ text: window.soundTitle(s), checked: s === details.state.sound,
+                                action: () => { details.change({ sound: s }); window.store.play(s) } }))
+                            picker.popupAt(soundPop, -20, -8)
+                        }
+                    }
+                    Check {
+                        x: 426; y: 71; text: "Repeat"
+                        active: details.state.play && !!details.state.repeats
+                        checked: details.state.repeat && !!details.state.repeats
+                        onToggled: on => details.change({ repeat: on })
+                    }
+                    Check { x: 58; y: 95; text: "Bounce icon in the Dock"; checked: details.state.bounce; onToggled: on => details.change({ bounce: on }) }
+                    Check {
+                        x: 426; y: 95; text: "Repeat"
+                        active: details.state.bounce; checked: details.state.bounceRepeat
+                        onToggled: on => details.change({ bounceRepeat: on })
+                    }
+                    Horn { x: 40; y: 121; onPressed: core.speak(details.state.says.replace("@", window.store.me?.name ?? "")) }
+                    Check { x: 58; y: 119; text: "Speak text:"; checked: details.state.speak; onToggled: on => details.change({ speak: on }) }
+                    Rectangle {
+                        x: 158; y: 117
+                        width: 244; height: 22
+                        color: "white"; border.color: words.activeFocus ? "#7aa2d6" : "#b5b5b5"
+                        TextInput {
+                            id: words
+                            anchors.fill: parent; anchors.leftMargin: 5; anchors.rightMargin: 5
+                            verticalAlignment: TextInput.AlignVCenter
+                            enabled: details.state.speak
+                            color: enabled ? "#1e1e1e" : "#a0a0a0"
+                            text: details.state.says
+                            maximumLength: 200
+                            selectByMouse: true
+                            clip: true
+                            font.family: window.uiFont; font.pixelSize: 13
+                            onTextEdited: details.change({ says: text })
+                        }
+                    }
+                    Check {
+                        x: 58; y: 143; text: "Display built-in visual notification"
+                        active: details.state.showable && window.store.prefs.notifyVisual
+                        checked: details.state.visual
+                        onToggled: on => details.change({ visual: on })
+                    }
                 }
             }
         }
@@ -309,7 +415,8 @@ Window {
                     }
                     Check {
                         text: "Use Skype's name and icon"
-                        checked: window.store.prefs.skypeName
+                        active: typeof skypeBuild === "undefined" || !skypeBuild
+                        checked: window.store.skypeNamed
                         onToggled: on => window.store.prefs.skypeName = on
                     }
                     Item { width: 1; height: 6 }

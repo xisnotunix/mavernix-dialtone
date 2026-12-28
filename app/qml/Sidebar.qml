@@ -75,7 +75,13 @@ Rectangle {
             servers.push({ type: "server", id: server.id, title: server.name, icon: server.icon ?? "", searched: searched })
             // every channel is listed; a closed server's are folded away (so opening one
             // doesn't rebuild the list and move it back to the top)
-            servers.push(...channels.map(c => ({ type: "channel", id: c.id, title: c.name, kind: c.kind, server: server.id, searched: searched })))
+            for (const c of channels) {
+                servers.push({ type: "channel", id: c.id, title: c.name, kind: c.kind, server: server.id, searched: searched })
+                // under a channel: the threads you are in, and the one you are looking at
+                for (const t of store.threads[c.id] ?? [])
+                    if (t.joined || t.id === store.openChannel)
+                        servers.push({ type: "channel", thread: true, id: t.id, title: t.name, kind: t.kind, server: server.id, searched: searched })
+            }
         }
         // PHONE: the phone's text conversations, through KDE Connect
         if (phone.device.id) {
@@ -218,7 +224,7 @@ Rectangle {
             Item {
                 id: glyph
                 visible: row.modelData.type !== "header" && row.modelData.type !== "space"
-                x: row.modelData.type === "channel" ? 33 : row.modelData.type === "server" ? 19 : row.modelData.type === "call" ? 8 : 9
+                x: row.modelData.thread ? 49 : row.modelData.type === "channel" ? 33 : row.modelData.type === "server" ? 19 : row.modelData.type === "call" ? 8 : 9
                 width: row.modelData.type === "call" ? 18 : 16
                 height: row.modelData.type === "call" ? 18 : 16
                 y: row.modelData.type === "call" ? 8 : 1

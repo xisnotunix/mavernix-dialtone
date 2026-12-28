@@ -13,6 +13,8 @@
 //!   send {channel, text, nonce?}
 //!   typing {channel}
 //!   read {channel, message}
+//!   forum {channel, more?} / new_post {channel, title, text, tags} / new_thread {channel, name, message?}
+//!   stickers / open_dm {user}
 //!
 //! Events ({"event": ...}):
 //!   signed_out {reason?}            no session: show the sign-in window
@@ -27,6 +29,8 @@
 //!   history {channel, older, messages}
 //!   send_result {nonce, ok, message?, error?}
 //!   typing {channel, user}
+//!   threads {parents} / forum {channel, more, tags, posts, ...} / thread_created {parent, id?, name?, error?}
+//!   stickers {sets, anywhere}
 
 mod app_settings;
 mod cache;
@@ -219,9 +223,42 @@ fn user_json(user: &User) -> Value {
 	})
 }
 
-fn message_json(message: &Message) -> Value {
-	let attachments: Vec<Value> = message
-		.attachments
+/// Link previews: the site, the title, a few words and its picture.
+fn embeds_json(embeds: &[model::Embed]) -> Vec<Value> {
+	embeds
+		.iter()
+		.take(3)
+		.map(|embed| {
+			let picture = embed.image.as_ref().or(embed.thumbnail.as_ref());
+			json!({
+				"kind": embed.kind,
+				"url": embed.url,
+				"title": embed.title,
+				"description": embed.description.as_ref().map(|text| text.chars().take(300).collect::<String>()),
+				"provider": embed.provider.as_ref().map(|p| p.name.clone()),
+				"author": embed.author.as_ref().map(|a| a.name.clone()),
+				"color": embed.color.map(|color| format!("#{color:06x}")),
+				"image": picture.and_then(|m| m.proxy_url.clone().or(m.url.clone())),
+				"width": picture.map(|m| m.width),
+				"height": picture.map(|m| m.height),
+				"video": embed.video.is_some(),
+			})
+		})
+		.collect()
+}
+
+/// A sticker. Formats: 1 PNG, 2 APNG, 3 Lottie (no picture the window can draw), 4 GIF.
+fn sticker_json(sticker: &model::Sticker) -> Value {
+	let picture = match sticker.format_type {
+		1 | 2 => Some(format!("https://media.discordapp.net/stickers/{}.png?size=160", sticker.id.0)),
+		4 => Some(format!("https://media.discordapp.net/stickers/{}.gif?size=160", sticker.id.0)),
+		_ => None,
+	};
+	json!({"id": id(sticker.id), "name": sticker.name, "format": sticker.format_type, "url": picture, "guild": sticker.guild_id.map(id)})
+}
+
+fn attachments_json(attachments: &[model::Attachment]) -> Vec<Value> {
+	attachments
 		.iter()
 		.map(|attachment| {
 			json!({
@@ -234,7 +271,11 @@ fn message_json(message: &Message) -> Value {
 				"height": attachment.media.height,
 			})
 		})
-		.collect();
+		.collect()
+}
+
+fn message_json(message: &Message) -> Value {
+	let attachments = attachments_json(&message.attachments);
 	json!({
 		"id": id(message.id),
 		"channel": id(message.channel),
@@ -254,19 +295,10 @@ fn message_json(message: &Message) -> Value {
 		"author_nick": message.author_nick,
 		"system": message.system_summary(),
 		// link previews: the site, the title, a few words and its picture
-		"embeds": message.embeds.iter().filter(|_| !message.embeds_suppressed).take(3).map(|embed| json!({
-			"kind": embed.kind,
-			"url": embed.url,
-			"title": embed.title,
-			"description": embed.description.as_ref().map(|text| text.chars().take(300).collect::<String>()),
-			"provider": embed.provider.as_ref().map(|p| p.name.clone()),
-			"author": embed.author.as_ref().map(|a| a.name.clone()),
-			"color": embed.color.map(|color| format!("#{color:06x}")),
-			"image": embed.image.as_ref().or(embed.thumbnail.as_ref()).and_then(|m| m.proxy_url.clone().or(m.url.clone())),
-			"width": embed.image.as_ref().or(embed.thumbnail.as_ref()).map(|m| m.width),
-			"height": embed.image.as_ref().or(embed.thumbnail.as_ref()).map(|m| m.height),
-			"video": embed.video.is_some(),
-		})).collect::<Vec<_>>(),
+		"embeds": if message.embeds_suppressed { Vec::new() } else { embeds_json(&message.embeds) },
+		"stickers": message.sticker_items.iter().map(sticker_json).collect::<Vec<_>>(),
+		// a thread hangs off this message (it has the message's own id)
+		"thread": message.flags & model::HAS_THREAD != 0,
 		"reactions": message.reactions.as_ref().map(|reactions| reactions.iter().map(|reaction| json!({
 			"emoji": reaction.emoji.name,
 			"custom": reaction.emoji.id.map(id),
@@ -332,7 +364,7 @@ fn can_view(permissions: &client_core::permissions::Permissions, user: Id, chann
 }
 
 /// The servers, each with its channels in their categories, in Discord's order; only the
-/// channels this account can see. Kinds: 0 text, 2 voice, 5 announcement, 13 stage, 15 forum.
+/// channels this account can see. Kinds: 0 text, 2 voice, 5 announcement, 13 stage, 15 forum, 16 media.
 fn servers_json(guilds: &[model::Guild], channels: &[model::Channel], permissions: &client_core::permissions::Permissions, user: Id) -> Vec<Value> {
 	guilds
 		.iter()
@@ -341,7 +373,7 @@ fn servers_json(guilds: &[model::Guild], channels: &[model::Channel], permission
 			own.sort_by_key(|channel| (channel.position, channel.id.0));
 			let categories: Vec<&model::Channel> = own.iter().copied().filter(|channel| channel.kind == 4).collect();
 			let shown = |channel: &&model::Channel| {
-				matches!(channel.kind, 0 | 2 | 5 | 13 | 15) && can_view(permissions, user, channel)
+				matches!(channel.kind, 0 | 2 | 5 | 13 | 15 | 16) && can_view(permissions, user, channel)
 			};
 			let entry = |channel: &model::Channel| json!({"id": id(channel.id), "name": channel.name, "kind": channel.kind});
 			let mut groups = Vec::new();
@@ -432,6 +464,20 @@ fn translate(event: &Event) {
 			if let Some(text) = patch_text(&patch.content) {
 				update["text"] = text;
 			}
+			// previews usually come a moment after their message
+			match &patch.embeds {
+				Patch::Value(embeds) => update["embeds"] = json!(embeds_json(embeds)),
+				Patch::Null => update["embeds"] = json!([]),
+				Patch::Absent => {}
+			}
+			if matches!(patch.embeds_suppressed, Patch::Value(true)) {
+				update["embeds"] = json!([]);
+			}
+			if let Patch::Value(attachments) = &patch.attachments {
+				update["attachments"] = json!(attachments_json(attachments));
+			}
+			// (a preview arriving is no edit)
+			update["edited"] = json!(matches!(patch.edited, Patch::Value(_)));
 			out(update);
 		}
 		Event::Delete { channel, id: message } => {
@@ -524,11 +570,26 @@ fn translate(event: &Event) {
 			"message": id(*message),
 			"emoji": emoji.as_ref().and_then(|e| e.name.clone()),
 		})),
+		// a thread or a forum's post made here (the window opens it), or why not
+		Event::PostCreated { parent, result, .. } => match result {
+			Ok(post) => out(json!({"event": "thread_created", "parent": id(*parent), "id": id(post.id), "name": post.name})),
+			Err(failure) => out(json!({"event": "thread_created", "parent": id(*parent), "error": failure.label()})),
+		},
+		Event::ChannelAction(client_core::channel_actions::Event::Finished { channel, request, result, .. }) if *request >= OWN_REQUESTS => match result {
+			Ok(client_core::channel_actions::Outcome::Channel { channel: thread, .. }) => {
+				out(json!({"event": "thread_created", "parent": id(*channel), "id": id(thread.id), "name": thread.name}))
+			}
+			Ok(_) => {}
+			Err(failure) => out(json!({"event": "thread_created", "parent": id(*channel), "error": failure.label()})),
+		},
 		Event::Disconnected => out(json!({"event": "disconnected"})),
 		Event::Resumed => out(json!({"event": "resumed"})),
 		_ => {}
 	}
 }
+
+/// Channel actions sent from here, not through the client state, are numbered from this.
+const OWN_REQUESTS: u64 = 1 << 40;
 
 /// The running connection, with what pumps its events out.
 struct Session {
@@ -568,6 +629,14 @@ struct Core {
 	last_me: String,
 	beats: u64,
 	last_rooms: String,
+	last_threads: String,
+	last_forum: String,
+	last_stickers: String,
+	/// The window has opened the sticker menu: its catalogue is reported from then on.
+	stickers_wanted: bool,
+	/// Someone the window wants to write to for the first time: "open" follows once the
+	/// conversation is there.
+	opening: Option<Id>,
 }
 
 enum Answer {
@@ -856,6 +925,143 @@ impl Core {
 		}
 	}
 
+	fn direct_with(&self, user: Id) -> Option<Id> {
+		self.state.channels.iter().find(|c| c.guild.is_none() && c.kind == 1 && c.recipients.len() == 1 && c.recipients[0].id == user).map(|c| c.id)
+	}
+
+	/// The conversation asked for with "open_dm", once it is there.
+	fn report_opened(&mut self) {
+		if let Some(channel) = self.opening.and_then(|user| self.direct_with(user)) {
+			self.opening = None;
+			out(json!({"event": "open", "channel": id(channel)}));
+		}
+	}
+
+	/// The active threads of the servers' text channels, by channel, latest first; "joined" ones
+	/// are listed in the sidebar. (Threads are channels, their own messages come as any other's.)
+	fn report_threads(&mut self) {
+		if !self.state.gateway_connected {
+			return;
+		}
+		let mut parents: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+		let mut threads: Vec<&model::Channel> = self.state.channels.iter().filter(|c| matches!(c.kind, 10..=12)).collect();
+		threads.sort_by_key(|c| std::cmp::Reverse(c.last_message.unwrap_or(c.id)));
+		for thread in threads {
+			let Some(parent) = thread.parent_id else { continue };
+			parents.entry(id(parent)).or_default().push(json!({
+				"id": id(thread.id),
+				"name": thread.name,
+				"kind": thread.kind,
+				"joined": self.state.thread_joined(thread),
+				"count": thread.message_count,
+				"last_time": time_of(thread.last_message.unwrap_or(thread.id)),
+			}));
+		}
+		let report = json!({"event": "threads", "parents": parents});
+		let key = report.to_string();
+		if key != self.last_threads {
+			self.last_threads = key;
+			out(report);
+		}
+	}
+
+	/// The forum last opened: its posts, its tags and whether there are more.
+	fn report_forum(&mut self) {
+		let Some(parent) = self.state.posts.parent else { return };
+		let tags: Vec<Value> = self
+			.state
+			.forum_tags(parent)
+			.iter()
+			.filter(|tag| self.state.can_apply_tag(parent, tag))
+			.map(|tag| json!({"id": id(tag.id), "name": tag.name}))
+			.collect();
+		// who wrote last in each, a few at a time (the client state asks this of the forum on
+		// screen, which here is the one opened)
+		let wanted: Vec<Id> = {
+			let listed: Vec<Id> = self.state.forum_posts(parent).iter().take(40).map(|post| post.id).collect();
+			let before = std::mem::replace(&mut self.state.selected, Some(parent));
+			let wanted = listed.into_iter().filter(|post| self.state.needs_post_summary(*post)).take(client_core::forum::SUMMARY_BATCH).collect();
+			self.state.selected = before;
+			wanted
+		};
+		if !wanted.is_empty() {
+			let before = std::mem::replace(&mut self.state.selected, Some(parent));
+			let command = self.state.request_post_summaries(wanted);
+			self.state.selected = before;
+			if let Some(command) = command {
+				self.command(command);
+			}
+		}
+		let list: Vec<Value> = self
+			.state
+			.forum_posts(parent)
+			.iter()
+			.map(|post| {
+				let latest = self.state.post_summary(post.id).and_then(|summary| summary.latest.as_ref());
+				let picture = self.state.post_preview(post.id).and_then(|media| media.proxy_url.clone().or(media.url.clone()));
+				json!({
+					"id": id(post.id),
+					"name": post.name,
+					"count": post.message_count,
+					"last_time": time_of(post.last_message.unwrap_or(post.id)),
+					"tags": self.state.post_tags(post).iter().map(|tag| tag.name.clone()).collect::<Vec<_>>(),
+					"author": latest.map(|l| l.author.clone()),
+					"text": latest.map(|l| l.excerpt.clone()),
+					"picture": picture,
+				})
+			})
+			.collect();
+		let posts = &self.state.posts;
+		let report = json!({
+			"event": "forum",
+			"channel": id(parent),
+			"loading": posts.loading,
+			"more": posts.more && posts.loaded < model::forum::MAX_POSTS,
+			"error": posts.error.or(self.state.posting.error),
+			"can_post": self.state.can_create_post(parent),
+			"needs_tag": self.state.forum_requires_tag(parent),
+			"tags": tags,
+			"posts": list,
+		});
+		let key = report.to_string();
+		if key != self.last_forum {
+			self.last_forum = key;
+			out(report);
+		}
+	}
+
+	/// The stickers to choose from: each server's own, then Discord's packs.
+	fn report_stickers(&mut self) {
+		if !self.stickers_wanted {
+			return;
+		}
+		let mut sets: Vec<Value> = self
+			.state
+			.guilds
+			.iter()
+			.filter_map(|guild| {
+				let own: Vec<Value> = guild.stickers.iter().flatten().filter(|s| s.available).map(sticker_json).collect();
+				(!own.is_empty()).then(|| json!({"name": guild.name, "guild": id(guild.id), "stickers": own}))
+			})
+			.collect();
+		sets.extend(self.state.stickers.packs.iter().map(|pack| {
+			json!({"name": pack.name, "guild": null, "stickers": pack.stickers.iter().map(sticker_json).collect::<Vec<_>>()})
+		}));
+		let report = json!({
+			"event": "stickers",
+			"sets": sets,
+			// without Nitro a server's stickers go only to that server
+			"anywhere": self.state.stickers.external_allowed,
+			"loading": self.state.stickers.loading,
+			"error": self.state.stickers.error,
+		});
+		let key = report.to_string();
+		if key != self.last_stickers {
+			self.last_stickers = key;
+			out(report);
+		}
+	}
+
 	fn report_rooms(&mut self) {
 		let mut rooms: BTreeMap<String, Vec<Value>> = BTreeMap::new();
 		for entry in &self.state.voice.roster {
@@ -1013,6 +1219,9 @@ impl Core {
 				self.last_people.clear();
 				self.last_privacy.clear();
 				self.last_rooms.clear();
+				self.last_threads.clear();
+				self.last_forum.clear();
+				self.last_stickers.clear();
 				let _ = platform::forget_session();
 				out(json!({"event": "signed_out"}));
 			}
@@ -1029,7 +1238,61 @@ impl Core {
 					let content = request["text"].as_str().unwrap_or("").to_owned();
 					let nonce = request_nonce(&request);
 					let reply = parse_id(&request["reply"]).map(client_core::Reply::to);
-					self.command(Command::Send { sticker: None, channel, content, nonce, reply });
+					let sticker = parse_id(&request["sticker"]);
+					self.command(Command::Send { sticker, channel, content, nonce, reply });
+				}
+			}
+			// the sticker menu opened: its catalogue follows, and again when it changes
+			"stickers" => {
+				self.stickers_wanted = true;
+				self.last_stickers.clear();
+				if let Some(command) = self.state.request_sticker_packs() {
+					self.command(command);
+				}
+			}
+			// a forum's posts: {channel, more?}
+			"forum" => {
+				if let Some(channel) = parse_id(&request["channel"]) {
+					let more = request["more"].as_bool() == Some(true);
+					if !more {
+						self.state.reload_forum_posts(channel);
+						self.last_forum.clear();
+					}
+					if let Some(command) = self.state.request_forum_posts(channel, more) {
+						self.command(command);
+					}
+				}
+			}
+			// a forum's new post: {channel, title, text, tags: [id]}
+			"new_post" => {
+				if let Some(channel) = parse_id(&request["channel"]) {
+					let tags: Vec<Id> = request["tags"].as_array().map(|list| list.iter().filter_map(parse_id).collect()).unwrap_or_default();
+					let title = request["title"].as_str().unwrap_or("").to_owned();
+					let text = request["text"].as_str().unwrap_or("").to_owned();
+					match self.state.create_post_with_attachments(channel, &title, &text, &[], &tags) {
+						Some(command) => self.command(command),
+						None => {
+							let error = self.state.posting.error.unwrap_or("This post can't be made: it needs a title and a message.");
+							out(json!({"event": "thread_created", "parent": id(channel), "error": error}));
+						}
+					}
+				}
+			}
+			// a new thread in a text channel: {channel, name, message?} (from that message)
+			"new_thread" => {
+				if let Some(channel) = parse_id(&request["channel"]) {
+					let action = client_core::channel_actions::Action::CreateThread {
+						name: request["name"].as_str().unwrap_or("").trim().to_owned(),
+						message: parse_id(&request["message"]),
+					};
+					let guild = self.state.channel(channel).and_then(|c| c.guild);
+					match guild {
+						Some(guild) if action.valid() && self.state.can_create_thread(channel) => {
+							let request = OWN_REQUESTS + self.next_request();
+							self.command(Command::ChannelAction { guild, channel, request, action });
+						}
+						_ => out(json!({"event": "thread_created", "parent": id(channel), "error": "You can't start a thread here."})),
+					}
 				}
 			}
 			"edit" => {
@@ -1054,6 +1317,27 @@ impl Core {
 						Some(command) => self.command(command),
 						None => out(json!({"event": "action_failed", "message": self.state.status})),
 					}
+				}
+			}
+			// the direct conversation with someone, made if there is none yet
+			"open_dm" => {
+				if let Some(user) = parse_id(&request["user"]) {
+					self.opening = Some(user);
+					if self.direct_with(user).is_none() {
+						let known = self.state.channels.iter().flat_map(|c| c.recipients.iter()).find(|u| u.id == user).cloned();
+						let command = match self.state.open_friend_dm(user) {
+							Some(command) => Some(command),
+							None => known.and_then(|person| self.state.open_user_dm(&person)),
+						};
+						match command {
+							Some(command) => self.command(command),
+							None => {
+								self.opening = None;
+								out(json!({"event": "action_failed", "message": "A conversation with them can't be opened."}));
+							}
+						}
+					}
+					self.report_opened();
 				}
 			}
 			// {users: [...]}: a group conversation with these friends (or the one there is);
@@ -1600,7 +1884,11 @@ impl Core {
 		self.beats += 1;
 		if self.beats % 5 == 0 {
 			self.report_servers();
+			self.report_threads();
+			self.report_stickers();
 		}
+		self.report_forum();
+		self.report_opened();
 		self.report_rooms();
 		let Some(session) = self.session.as_mut() else { return };
 		let ended = session.connection.terminal.borrow().clone();
@@ -1667,6 +1955,11 @@ fn main() {
 			last_me: String::new(),
 			beats: 0,
 			last_rooms: String::new(),
+			last_threads: String::new(),
+			last_forum: String::new(),
+			last_stickers: String::new(),
+			stickers_wanted: false,
+			opening: None,
 		};
 
 		let mut lines = BufReader::new(tokio::io::stdin()).lines();

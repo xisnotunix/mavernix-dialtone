@@ -156,6 +156,8 @@ QtObject {
     }
     Component.onCompleted: {
         try { favorites = JSON.parse(kept.favorites) } catch (error) { favorites = [] }
+        try { lists = JSON.parse(prefs.contactLists) } catch (error) { lists = [] }
+        try { eventChanges = JSON.parse(prefs.eventSettings) } catch (error) { eventChanges = {} }
     }
     // Preferences › Notifications, kept between runs
     readonly property Settings prefs: Settings {
@@ -166,6 +168,10 @@ QtObject {
         property bool soundCalls: true
         property bool soundMessages: true
         property bool soundAvailability: false
+        // Details: what each event does where it differs from `events`, as JSON {id: {sound, play, ...}}
+        property string eventSettings: "{}"
+        // the user's own contact lists, as JSON [{name, members: [user id]}]
+        property string contactLists: "[]"
         // Messaging: emoticons drawn as pictures, members' names in their role's colour
         property bool showEmoticons: true
         property bool animateEmoticons: true
@@ -194,12 +200,128 @@ QtObject {
         property bool sendTyping: true
         property bool sendReadReceipts: true
     }
+    // --- Notifications › Details: the events (Skype's, those that happen here), their sounds,
+    // the words spoken; "visual" where a built-in notification can show it
+    readonly property var events: [
+        { id: "signIn", title: "When I Sign In", sound: "Login", says: "You have signed in." },
+        { id: "signOut", title: "When I Sign Out", sound: "Logout", says: "You have signed out." },
+        "-",
+        { id: "available", title: "Contact Becomes Available", sound: "Contact Available", kind: "soundAvailability", says: "@ is available.", visual: false },
+        { id: "unavailable", title: "Contact Becomes Unavailable", sound: "Contact Unavailable", kind: "soundAvailability", says: "@ is unavailable.", visual: false },
+        "-",
+        { id: "incomingCall", title: "Incoming Call", sound: "Incoming Call", kind: "soundCalls", says: "Call from @.", repeats: true },
+        { id: "callWaiting", title: "Incoming Call – Call Waiting", sound: "Call Waiting", kind: "soundCalls", says: "Call from @." },
+        { id: "connecting", title: "Call Connecting", sound: "Connection", kind: "soundCalls", says: "Connecting.", play: false },
+        { id: "outgoingCall", title: "Outgoing Call", sound: "Outgoing Call", kind: "soundCalls", says: "Calling @.", repeats: true },
+        { id: "hangUp", title: "Hang Up", sound: "Hangup", kind: "soundCalls", says: "Call ended." },
+        { id: "remoteHangUp", title: "Remote Party Hung Up", sound: "Remote Hangup", kind: "soundCalls", says: "@ has hung up." },
+        "-",
+        { id: "firstMessage", title: "First Message Received", sound: "First Message Received", kind: "soundMessages", says: "Message from @.", visual: true },
+        { id: "message", title: "Message Received", sound: "Message Received", kind: "soundMessages", says: "Message from @.", visual: true },
+        { id: "messageSent", title: "Message Sent", sound: "Message Sent", kind: "soundMessages", says: "Message sent." },
+        "-",
+        { id: "request", title: "Contact Request Received", sound: "Authorisation Request Received", says: "Contact request from @.", visual: true },
+        "-",
+        { id: "fileIncoming", title: "Incoming File Transfer", sound: "Incoming File Transfer", kind: "soundMessages", says: "@ has sent a file.", visual: true },
+        { id: "fileDone", title: "File Transfer Completed", sound: "File Transfer Complete", says: "File sent." },
+        { id: "fileFailed", title: "File Transfer Failed", sound: "File Transfer Failed", says: "The file was not sent." }
+    ]
+    property var eventChanges: ({})
+    // an event as it stands: {id, title, play, sound, repeat, bounce, bounceRepeat, speak, says, visual}
+    function eventState(id) {
+        const plain = events.find(e => e.id === id)
+        return Object.assign({ play: true, repeat: !!plain.repeats, bounce: false, bounceRepeat: false, speak: false, visual: false },
+                             plain, { showable: plain.visual !== undefined, group: plain.kind ?? "" }, eventChanges[id] ?? {})
+    }
+    function changeEvent(id, change) {
+        const next = Object.assign({}, eventChanges)
+        next[id] = Object.assign({}, next[id] ?? {}, change)
+        eventChanges = next
+        prefs.eventSettings = JSON.stringify(next)
+    }
+    // the sound an event makes now, "" for none (Overview turns whole kinds off)
+    function eventSound(id) {
+        const e = eventState(id)
+        return e.play && (e.group === "" || prefs[e.group]) ? e.sound : ""
+    }
+    // an event happens: its sound (unless it rings), the Dock's icon, the words
+    function happened(id, who, quiet) {
+        const e = eventState(id)
+        const sound = eventSound(id)
+        if (sound !== "" && !quiet) play(sound)
+        if (e.bounce && !main.active) main.alert(e.bounceRepeat ? 0 : 3000)
+        if (e.speak && typeof core.speak === "function") core.speak(e.says.replace("@", who ?? ""))
+    }
+    // contacts signing in and out; not the crowd that comes with signing in or reconnecting
+    property double readySince: 0
+    function contactsTurned(before, after) {
+        if (state !== "ready" || Date.now() - readySince < 15000) return
+        const turned = friends.filter(f => ((before[f.id] ?? "offline") === "offline") !== ((after[f.id] ?? "offline") === "offline"))
+        if (!turned.length || turned.length > 3) return
+        for (const friend of turned) {
+            const id = (after[friend.id] ?? "offline") === "offline" ? "unavailable" : "available"
+            happened(id, friend.name, friend !== turned[0])
+            if (eventState(id).visual) showNews(friend, id === "available" ? "came online" : "went offline", directWith(friend.id))
+        }
+    }
+    // a built-in notification (or the Notification Center's) about someone
+    function showNews(user, text, channel) {
+        if (!prefs.notifyVisual) return
+        if (prefs.notifyUsing === "center") { core.notify(user.name, text, app.appIcon); return }
+        notification.corner = prefs.notifyPosition
+        notification.show({ channel: channel ?? "", name: user.name, text: text, avatar: user.avatar })
+    }
+
+    // --- the user's own contact lists
+    property var lists: []
+    function keepLists(next) { lists = next; prefs.contactLists = JSON.stringify(next) }
+    function addList(name, members) { keepLists(lists.concat([{ name: name, members: members ?? [] }])) }
+    function renameList(index, name) { keepLists(lists.map((l, i) => i === index ? { name: name, members: l.members } : l)) }
+    function removeList(index) { keepLists(lists.filter((l, i) => i !== index)) }
+    function toggleInList(index, user) {
+        keepLists(lists.map((l, i) => i !== index ? l
+            : { name: l.name, members: l.members.includes(user) ? l.members.filter(m => m !== user) : l.members.concat([user]) }))
+    }
+
+    // --- one person, from their menus
+    function directWith(user) {
+        if (user === echoId) return echoId
+        return conversations.find(c => c.kind === "direct" && c.recipients[0]?.id === user)?.id ?? ""
+    }
+    // their conversation; one never had yet is made by the core, which then says "open"
+    function messagePerson(user) {
+        const channel = directWith(user)
+        if (channel !== "") open(channel)
+        else core.send({ cmd: "open_dm", user: user })
+    }
+    // a call with your camera on once it connects
+    property bool cameraWanted: false
+    function startVideoCall(channel) {
+        if (activeCall) return
+        cameraWanted = channel !== echoId
+        startCall(channel)
+    }
+    function personEntries(user) {
+        const channel = directWith(user.id)
+        const known = user.id === echoId || user.id === me?.id || friends.some(f => f.id === user.id)
+        return [
+            { text: "Call", enabled: channel !== "" && !activeCall, action: () => startCall(channel) },
+            { text: "Video Call", enabled: channel !== "" && channel !== echoId && !activeCall, action: () => startVideoCall(channel) },
+            { text: "Instant Message", enabled: user.id !== me?.id, action: () => messagePerson(user.id) },
+            "-",
+            { text: "Show Profile", enabled: user.id !== echoId, action: () => showProfile(user.id) },
+            { text: "Add to Contacts", visible: !known && !!user.username, action: () => addFriend(user.username) }
+        ]
+    }
+
     // what the windows and menus call the program: its own name, or (the user's choice, on their
     // own computer) the name of the app it looks like, with its icon, also on the launcher (so
     // in the Dock). Files and settings keep Dialtone's.
-    readonly property string appName: prefs.skypeName ? "Skype" : "Dialtone"
+    // (a package can be made with that name for good)
+    readonly property bool skypeNamed: prefs.skypeName || (typeof skypeBuild !== "undefined" && skypeBuild)
+    readonly property string appName: skypeNamed ? "Skype" : "Dialtone"
     readonly property string appIcon: projectUrl.toString().replace("file://", "")
-        + (prefs.skypeName ? "assets/icons/SkypeBlue_512x512.png" : "assets/extra/Dialtone.png")
+        + (skypeNamed ? "assets/icons/SkypeBlue_512x512.png" : "assets/extra/Dialtone.png")
     // (once both have changed)
     function showName() { core.showAs(appName, appIcon) }
     onAppNameChanged: Qt.callLater(showName)
@@ -333,17 +455,28 @@ QtObject {
         interval: 900
         onTriggered: app.echoSay(text)
     }
+    property string ringing: ""
     readonly property MediaPlayer ring: MediaPlayer {
         loops: MediaPlayer.Infinite
         audioOutput: AudioOutput {}
     }
     function ringWith(name) {
-        const source = name ? assets + "sounds/" + name + ".ogg" : ""
+        // "Incoming Call" and "Outgoing Call": as Notifications › Details has them
+        const id = name === "Incoming Call" ? "incomingCall" : name === "Outgoing Call" ? "outgoingCall" : ""
+        if (name !== ringing) {
+            ringing = name
+            if (id !== "") happened(id, id === "incomingCall" ? (incoming.call?.name ?? callerOf(incomingChannel)?.name) : title(conversation(activeCall?.channel ?? "")), true)
+        }
+        const chosen = id !== "" ? eventSound(id) : ""
+        ring.loops = id !== "" && eventState(id).repeat ? MediaPlayer.Infinite : 1
+        const source = chosen !== "" ? assets + "sounds/" + chosen + ".ogg" : ""
         if (ring.source.toString() === source) return
         ring.stop()
         ring.source = source
-        if (source !== "" && prefs.soundCalls) ring.play()
+        if (source !== "") ring.play()
     }
+    property bool wasAnswered: false
+    property string waitingCall: ""
     function callReport(event) {
         // Discord's reports don't end the Echo call or the phone's
         if ((echoPhase !== "" && event.active !== echoCall || phoneCallOn && !(event.active?.phone)) && !event.active) {
@@ -369,7 +502,9 @@ QtObject {
         if (!activeCall && before) {
             frames = ({})
             callFullscreen = false
-            if (prefs.soundCalls) play("Hangup")
+            // (the last one there having left first, that was already heard)
+            happened("hangUp")
+            cameraWanted = false
             // the call's end, in the conversation and so in History (Discord keeps no length)
             if (callStarted && !waitingForOthers(before)) {
                 addMessage({ id: "local-call-" + Date.now(), channel: before.channel, author: me ?? person(""),
@@ -379,9 +514,18 @@ QtObject {
             callStarted = 0
             if (page === "call") page = "conversation"
         }
+        if (activeCall && !before && !activeCall.guild) happened("connecting", "", waitingForOthers(activeCall))
+        if (activeCall?.phase === "Connected" && cameraWanted) { cameraWanted = false; setCamera(true) }
+        // the others gone from a call that was answered: they hung up (and it doesn't ring them again)
+        const leftAlone = !!before && !!activeCall && !activeCall.phone && !waitingForOthers(before) && waitingForOthers(activeCall)
+        if (leftAlone) happened("remoteHangUp", title(conversation(activeCall.channel)))
+        if (!activeCall || !waitingForOthers(activeCall)) wasAnswered = !!activeCall
+        // a call while you are in one
+        if (incomingChannel !== "" && activeCall && incomingChannel !== waitingCall) happened("callWaiting", callerOf(incomingChannel)?.name)
+        waitingCall = activeCall ? incomingChannel : ""
         // what rings: an incoming call; or our call while it waits for an answer
         if (incomingChannel !== "" && !activeCall) ringWith("Incoming Call")
-        else if (activeCall && !activeCall.phone && waitingForOthers(activeCall) && prefs.ringback) ringWith("Outgoing Call")
+        else if (activeCall && !activeCall.phone && waitingForOthers(activeCall) && !wasAnswered && prefs.ringback) ringWith("Outgoing Call")
         else ringWith("")
         incoming.call = incomingChannel !== "" && !activeCall && prefs.incomingPanel ? callerOf(incomingChannel) : null
         // Preferences › Calls: answered on its own after a moment
@@ -407,7 +551,7 @@ QtObject {
         const conversation = conversations.find(c => c.id === message.channel)
         const place = serverChannels[message.channel]
         const name = conversation && conversation.kind === "group" ? message.author.name + " in " + title(conversation)
-            : place ? message.author.name + " in #" + place.channel.name : message.author.name
+            : place ? message.author.name + " in " + (place.parent ? "" : "#") + place.channel.name : message.author.name
         const text = message.text || ((message.attachments ?? []).length ? "Sent a file" : "")
         if (prefs.notifyUsing === "center") {
             core.notify(name, text, app.appIcon)
@@ -463,7 +607,7 @@ QtObject {
             }
             // a new one from someone, just now: as a message would ring
             if (!m.sent && !m.read && Date.now() - m.date < 60000) {
-                if (app.prefs.soundMessages) app.play("Message Received")
+                app.happened("message", app.smsMessage(m).author.name)
                 app.notifyMessage(app.smsMessage(m))
             }
         }
@@ -558,12 +702,12 @@ QtObject {
         if (found) return found
         const place = serverChannels[channel]
         if (place) return { id: channel, kind: "channel", name: place.channel.name, channelKind: place.channel.kind,
-                            server: place.server, recipients: [] }
+                            server: place.server, parent: place.parent ?? null, count: place.channel.count ?? 0, recipients: [] }
         return null
     }
     function title(conversation) {
         if (!conversation) return ""
-        if (conversation.kind === "channel") return "#" + conversation.name
+        if (conversation.kind === "channel") return (conversation.parent ? "" : "#") + conversation.name
         if (conversation.name) return conversation.name
         const names = conversation.recipients.map(user => user.name).join(", ")
         // a group nobody else is in any more: Skype's name for a group without one
@@ -602,7 +746,11 @@ QtObject {
             delete next[channel]
             unread = next
         }
-        if (!(channel in messages)) core.send({ cmd: "history", channel: channel })
+        // a forum has posts in place of messages
+        if (isForum(channel)) {
+            if (forum?.channel !== channel) forum = { channel: channel, posts: [], tags: [], loading: true, more: false, can_post: false, needs_tag: false, error: null }
+            core.send({ cmd: "forum", channel: channel })
+        } else if (!(channel in messages)) core.send({ cmd: "history", channel: channel })
         replying = null
         editing = null
         markRead(channel)
@@ -643,7 +791,27 @@ QtObject {
             for (const category of server.categories)
                 for (const channel of category.channels)
                     places[channel.id] = { channel: channel, server: server }
+        // a thread or a forum's post is a channel of its own, inside another
+        for (const parent in threads) {
+            const place = places[parent]
+            if (place) for (const thread of threads[parent]) places[thread.id] = { channel: thread, server: place.server, parent: place.channel }
+        }
         serverChannels = places
+    }
+    // the active threads of each channel, latest first: channel id -> [{id, name, joined, count, last_time}]
+    property var threads: ({})
+    function isForum(channel) { return [15, 16].includes(serverChannels[channel]?.channel.kind) }
+    // the forum on screen: {channel, posts, tags, more, loading, can_post, needs_tag, error}
+    property var forum: null
+    // a thread or a post being made: {parent, error}; null when none is
+    property var making: null
+    function newThread(channel, name, message) {
+        making = { parent: channel, error: "" }
+        core.send({ cmd: "new_thread", channel: channel, name: name, message: message ?? null })
+    }
+    function newPost(channel, title, text, tags) {
+        making = { parent: channel, error: "" }
+        core.send({ cmd: "new_post", channel: channel, title: title, text: text, tags: tags })
     }
     property var olderAsked: ({})
     property var historyEnd: ({})
@@ -708,7 +876,7 @@ QtObject {
                      pending: true, nonce: nonce, attachments: [{ filename: name, type: "", url: "" }] }, false)
         core.send({ cmd: "send_file", channel: channel, path: decodeURIComponent(String(path).replace(/^file:\/\//, "")),
                     text: caption ?? "", nonce: nonce })
-        play("Message Sent")
+        happened("messageSent")
     }
     function sendText(channel, text) {
         if (channel.startsWith("sms:") || channel.startsWith("smsto:") || channel.startsWith("tel:")) {
@@ -720,12 +888,12 @@ QtObject {
             else if (thread) phone.reply(Number(thread.thread), text)
             else phone.sendSms(number, text)
             addMessage({ id: "sms-out-" + Date.now(), channel: channel, author: me, text: text, time: Date.now(), kind: 0, attachments: [] }, false)
-            play("Message Sent")
+            happened("messageSent")
             return
         }
         if (channel === echoId) {
             addMessage({ id: "echo-me-" + Date.now(), channel: channel, author: me, text: text, time: Date.now(), kind: 0, attachments: [] }, false)
-            play("Message Sent")
+            happened("messageSent")
             echoTimer.text = text
             echoTimer.restart()
             return
@@ -734,7 +902,7 @@ QtObject {
         const reply = replying && replying.channel === channel ? replying.id : undefined
         core.send({ cmd: "send", channel: channel, text: text, nonce: nonce, reply: reply })
         replying = null
-        play("Message Sent")
+        happened("messageSent")
     }
 
     // Skype's own sounds (.ogg copies of its .m4a)
@@ -751,8 +919,7 @@ QtObject {
         if (!direct && !(message.channel in messages)) {
             // a server's channel not opened yet: only a message naming you is news
             if (notify && namesYou) {
-                if (prefs.soundMessages) play("Message Received")
-                notifyMessage(message)
+                messageNews(message)
             }
             return
         }
@@ -782,9 +949,13 @@ QtObject {
         }
         // only conversations ring, not every server's traffic, unless it names you
         if (notify && (direct || namesYou) && me && message.author.id !== me.id) {
-            if (prefs.soundMessages) play("Message Received")
-            notifyMessage(message)
+            messageNews(message)
         }
+    }
+    function messageNews(message) {
+        const id = (message.attachments ?? []).length ? "fileIncoming" : (unread[message.channel] ?? 0) > 1 ? "message" : "firstMessage"
+        happened(id, message.author.name)
+        if (eventState(id).visual) notifyMessage(message)
     }
 
     property list<QtObject> parts: [
@@ -798,7 +969,7 @@ QtObject {
         function onEvent(event) {
             switch (event.event) {
             case "signed_out":
-                if (app.state === "ready") app.play("Logout")
+                if (app.state === "ready") app.happened("signOut")
                 app.state = "signedOut"
                 app.me = null
                 app.conversations = []
@@ -827,13 +998,14 @@ QtObject {
                 app.conversations = event.conversations
                 app.placeServers(event.servers ?? [])
                 app.state = "ready"
-                app.play("Login")
+                app.readySince = Date.now()
+                app.happened("signIn")
                 app.applyAudio()
                 if (app.prefs.openHomeOnStart) app.page = "home"
                 if (openOnStart !== "") app.open(openOnStart)
                 if (startPage !== "") app.page = startPage
                 if (startPage === "profile") app.profileUser = app.me.id
-                if (shotWindow === "prefs") app.showPreferences("general")
+                if (shotWindow === "prefs") { app.showPreferences(startPage === "details" ? "notifications" : "general"); if (startPage === "details") { preferences.tab = "details"; app.page = "contacts" } }
                 // DIALTONE_SHOT_WINDOW=call: a made-up call with the first conversation
                 if (shotWindow === "call" || shotWindow === "callcompact") app.startCall(openOnStart || (app.conversations[0]?.id ?? ""))
                 if (shotWindow === "echo") app.startCall(app.echoId)
@@ -877,6 +1049,30 @@ QtObject {
                 break
             case "servers":
                 app.placeServers(event.servers)
+                break
+            case "threads":
+                app.threads = event.parents
+                app.placeServers(app.servers)
+                break
+            case "forum":
+                if (event.channel === app.openChannel || event.channel === app.forum?.channel) app.forum = event
+                break
+            case "thread_created":
+                if (event.error) {
+                    app.making = { parent: event.parent, error: event.error }
+                    app.actionProblem = event.error
+                    app.play("Call Error 1")
+                    break
+                }
+                app.making = null
+                // (its own report comes a moment later: it is known here at once)
+                if (!(event.id in app.serverChannels)) {
+                    const next = Object.assign({}, app.threads)
+                    next[event.parent] = [{ id: event.id, name: event.name, kind: 11, joined: true, count: 0, last_time: Date.now() }].concat(next[event.parent] ?? [])
+                    app.threads = next
+                    app.placeServers(app.servers)
+                }
+                app.open(event.id)
                 break
             case "invite":
                 if (event.error) app.invite = Object.assign({}, app.invite ?? {}, { busy: false, joining: false, error: event.error })
@@ -926,7 +1122,11 @@ QtObject {
                 const incomingBefore = app.requests.filter(r => r.incoming).length
                 app.requests = event.requests
                 if (event.requests.filter(r => r.incoming).length > incomingBefore && incomingBefore >= 0 && app.state === "ready")
-                    app.play("Authorisation Request Received")
+                    {
+                        const who = event.requests.find(r => r.incoming)?.user
+                        app.happened("request", who?.name)
+                        if (who && app.eventState("request").visual) app.showNews(who, "sends a contact request", "")
+                    }
                 // a group you just made opens
                 if (fresh.length === 1 && fresh[0].kind === "group" && app.awaitingGroup) {
                     app.awaitingGroup = false
@@ -969,7 +1169,9 @@ QtObject {
                     }
                 }
                 app.moodSince = since
+                const were = app.presence
                 app.presence = presence
+                app.contactsTurned(were, presence)
                 app.moods = moods
                 break
             }
@@ -979,9 +1181,11 @@ QtObject {
                 if (app.page === "conversation" && app.openChannel === event.message.channel) app.markRead(event.message.channel)
                 break
             case "send_result":
-                if (event.ok) app.addMessage(event.message, false)
-                else {
-                    app.play("Call Error 1")
+                if (event.ok) {
+                    if ((event.message.attachments ?? []).length) app.happened("fileDone")
+                    app.addMessage(event.message, false)
+                } else {
+                    if (event.nonce in app.uploads) app.happened("fileFailed"); else app.play("Call Error 1")
                     app.dropPending(event.channel, event.nonce)
                     core.notify("Message not sent", event.error ?? "Discord didn't take it.", "")
                 }
@@ -989,9 +1193,12 @@ QtObject {
             case "message_update": {
                 const list = app.messages[event.channel] ?? []
                 const found = list.find(m => m.id === event.id)
-                if (found && event.text !== undefined) {
-                    found.text = event.text
-                    found.edited = true
+                // a link's preview comes after its message, and is no edit
+                if (found && (event.text !== undefined || event.embeds !== undefined || event.attachments !== undefined)) {
+                    if (event.text !== undefined) found.text = event.text
+                    if (event.edited !== false && event.text !== undefined) found.edited = true
+                    if (event.embeds !== undefined) found.embeds = event.embeds
+                    if (event.attachments !== undefined) found.attachments = event.attachments
                     if (event.reactions !== undefined) found.reactions = event.reactions
                     app.messagesRevision++
                     app.messageChanged(event.channel, event.id)
@@ -1089,7 +1296,8 @@ QtObject {
         id: notification
         store: app
         onChosen: channel => {
-            app.open(channel)
+            if (channel === "") app.page = "contacts"
+            else app.open(channel)
             app.showMain()
         }
     },

@@ -1,0 +1,41 @@
+# A package of this working tree as it stands, pictures and sounds included, for your own
+# computers: `cd packaging/arch && makepkg -f`. Build the core first (see README).
+# What setup.sh took from Skype is in it, so it is not for publishing.
+pkgname=dialtone-skype
+pkgver=0.2
+pkgrel=1
+pkgdesc='Discord with the look of Skype 6 for Mac (personal build)'
+arch=(x86_64)
+license=('AGPL-3.0-or-later' 'LicenseRef-proprietary')
+depends=(alsa-lib glib2 glibc gst-libav gst-plugin-pipewire gst-plugins-bad-libs gst-plugins-base-libs
+         gst-plugins-good gstreamer gtk4 layer-shell-qt libglvnd libpulse
+         libstdc++ qt6-base qt6-declarative qt6-imageformats qt6-multimedia qt6-svg qt6-wayland webkitgtk-6.0 libnotify)
+makedepends=(cmake)
+optdepends=('kdeconnect: SMS and calls of your phone'
+            'speech-dispatcher: events spoken aloud'
+            'noto-fonts-emoji: emoji that are not Skype emoticons')
+options=(!debug)
+_tree=$(cd "$startdir/../.." && pwd)
+
+build() {
+    cmake -S "$_tree/app" -B build -DCMAKE_BUILD_TYPE=Release -DDIALTONE_WEB_CHAT=OFF -DDIALTONE_SKYPE_NAME=ON \
+        -DDIALTONE_DATA_DIR=/usr/share/dialtone -DDIALTONE_CORE_FILE=/usr/lib/dialtone/dialtone-core
+    cmake --build build
+}
+
+package() {
+    local share=$pkgdir/usr/share/dialtone
+    install -Dm755 build/dialtone "$pkgdir/usr/bin/dialtone"
+    install -Dm755 "$_tree/core/serein/target/fast/dialtone-core" "$pkgdir/usr/lib/dialtone/dialtone-core"
+    install -d "$share/app"
+    cp -r --no-preserve=ownership "$_tree/app/qml" "$share/app/qml"
+    cp -r --no-preserve=ownership "$_tree/assets" "$_tree/chat-style" "$_tree/data" "$share/"
+    # the browser's chat isn't in this build
+    rm -f "$share/app/qml/ChatView.qml"; sed -i '/^ChatView /d' "$share/app/qml/qmldir"
+    find "$share" -type d -exec chmod 755 {} + ; find "$share" -type f -exec chmod 644 {} +
+    install -d "$pkgdir/usr/share/applications"
+    sed -e 's|^Name=.*|Name=Skype|' -e 's|^Exec=.*|Exec=/usr/bin/dialtone|' \
+        -e 's|^Icon=.*|Icon=/usr/share/dialtone/assets/icons/SkypeBlue_512x512.png|' \
+        "$_tree/dialtone.desktop.in" > "$pkgdir/usr/share/applications/dialtone.desktop"
+    install -Dm644 -t "$pkgdir/usr/share/licenses/$pkgname" "$_tree/LICENSE" "$_tree"/LICENSES/*
+}

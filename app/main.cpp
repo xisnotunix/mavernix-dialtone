@@ -13,10 +13,13 @@
 #include <QDBusMessage>
 #include <QIcon>
 #include <QQuickImageProvider>
+#include <QQuickWindow>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QUrl>
+#ifdef DIALTONE_WEB_CHAT
 #include <QtWebEngineQuick/qtwebenginequickglobal.h>
+#endif
 
 // "image://theme/NAME": the desktop's icon theme (Sea Lion's set), e.g. for the Preferences panes
 class ThemeIconProvider : public QQuickImageProvider
@@ -35,9 +38,17 @@ class ThemeIconProvider : public QQuickImageProvider
 
 int main(int argc, char** argv)
 {
+#ifdef DIALTONE_WEB_CHAT
     // must come before the application exists
     QtWebEngineQuick::initialize();
+    const bool webChat = true;
+#else
+    const bool webChat = false;
+#endif
     QGuiApplication app(argc, argv);
+    // letters drawn by the system (FreeType) and not from the scaled shapes Qt Quick keeps for the
+    // graphics card: those come out soft at 11 to 13 pixels
+    QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
     // closing the window leaves Skype in the menu bar; Quit (or the status item) ends it
     QGuiApplication::setQuitOnLastWindowClosed(false);
     QGuiApplication::setApplicationName(QStringLiteral("Dialtone"));
@@ -56,8 +67,8 @@ int main(int argc, char** argv)
         return 0;
     }
 
-    const QDir project(QStringLiteral(DIALTONE_PROJECT_DIR));
-    for (const QString& font : QDir(project.filePath(QStringLiteral("assets/fonts"))).entryList({QStringLiteral("*.ttf")}))
+    const QDir project(dataFolder());
+    for (const QString& font : QDir(project.filePath(QStringLiteral("assets/fonts"))).entryList({QStringLiteral("*.ttf"), QStringLiteral("*.ttc"), QStringLiteral("*.dfont")}))
         QFontDatabase::addApplicationFont(project.filePath(QStringLiteral("assets/fonts/") + font));
 
     // the desktop theme's icons when nothing has chosen a theme (testing outside the session)
@@ -83,6 +94,12 @@ int main(int argc, char** argv)
     engine.rootContext()->setContextProperty(QStringLiteral("phone"), &phone);
     engine.rootContext()->setContextProperty(QStringLiteral("projectUrl"),
                                              QUrl::fromLocalFile(project.absolutePath() + QLatin1Char('/')));
+    engine.rootContext()->setContextProperty(QStringLiteral("webChat"), webChat);
+#ifdef DIALTONE_SKYPE_NAME
+    engine.rootContext()->setContextProperty(QStringLiteral("skypeBuild"), true);
+#else
+    engine.rootContext()->setContextProperty(QStringLiteral("skypeBuild"), false);
+#endif
     // for trying things out: DIALTONE_SHOT=file saves the window a few seconds after it opens
     engine.rootContext()->setContextProperty(QStringLiteral("shotPath"), qEnvironmentVariable("DIALTONE_SHOT"));
     // and DIALTONE_OPEN=channel opens that conversation once signed in

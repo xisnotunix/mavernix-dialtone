@@ -40,10 +40,31 @@ SERVERS = [
             {"id": "604", "name": "Lounge", "kind": 2}, {"id": "605", "name": "Gaming", "kind": 2}]},
     ]},
     {"id": "501", "name": "Retro Computing", "icon": None, "categories": [
-        {"id": "530", "name": "Text Channels", "channels": [{"id": "610", "name": "mac-os-x", "kind": 0}]}]},
+        {"id": "530", "name": "Text Channels", "channels": [{"id": "610", "name": "mac-os-x", "kind": 0},
+                                                                    {"id": "611", "name": "help-forum", "kind": 15}]}]},
     {"id": "502", "name": "Weekend Club", "icon": None, "categories": [
         {"id": "540", "name": "Text Channels", "channels": [{"id": "620", "name": "plans", "kind": 0}]}]},
 ]
+THREADS = {
+    "601": [{"id": "1000", "name": "Dock icons", "kind": 11, "joined": True, "count": 5, "last_time": NOW - 600_000},
+            {"id": "702", "name": "Swap meet", "kind": 11, "joined": False, "count": 2, "last_time": NOW - 900_000}],
+    "611": [{"id": "710", "name": "How do I dump old ROM chips?", "kind": 11, "joined": False, "count": 14, "last_time": NOW - 300_000}],
+}
+POSTS = [
+    ("710", "How do I dump old ROM chips?", ["Solved"], "Jamie Lee", "A cheap programmer will do for most of them", 14, 5),
+    ("711", "Which CRT is worth saving?", ["Question"], "Sam Rivera", "Keep the one with the flat tube", 8, 90),
+    ("712", "Yellowed plastic: what worked for me", ["Guide", "Photos"], "Taylor Kim", "Two days in the sun with peroxide", 31, 1500),
+    ("713", "Looking for a 1989 keyboard manual", [], "Alex Morgan", "Found a scan, sending it tonight", 5, 5800),
+]
+
+
+def forum(channel):
+    return {"event": "forum", "channel": channel, "loading": False, "more": False, "error": None, "can_post": True, "needs_tag": True,
+            "tags": [{"id": "1", "name": "Question"}, {"id": "2", "name": "Guide"}, {"id": "3", "name": "Solved"}],
+            "posts": [{"id": i, "name": n, "tags": t, "author": a, "text": x, "count": c, "last_time": NOW - m * 60_000, "picture": None}
+                      for i, n, t, a, x, c, m in POSTS]}
+
+
 SERVER_CHAT = [
     (PEOPLE[2], "Sea Lion's new dock icons are up in #themes", 40),
     (PEOPLE[3], "They look exactly like 10.9, nice", 35),
@@ -75,6 +96,7 @@ for line in sys.stdin:
         out({"event": "friends", "friends": [dict(p, note="") for p in PEOPLE]})
         out({"event": "people", "conversations": CONVERSATIONS, "requests": [{"user": PEOPLE[3], "incoming": True}]})
         out({"event": "unread", "channels": {"610": [True, 3, 1], "601": [True, 2, 0]}})
+        out({"event": "threads", "parents": THREADS})
         out({"event": "rooms", "channels": {"100": [{"user": "2", "muted": False, "video": False, "streaming": False}], "605": [{"user": "3", "muted": False, "video": False, "streaming": False},
                                                      {"user": "4", "muted": True, "video": False, "streaming": False}]}})
         out({"event": "presence", "updates": [
@@ -85,8 +107,11 @@ for line in sys.stdin:
         ]})
     elif cmd == "history":
         channel = request.get("channel")
-        chat = CHAT if channel == "100" else SERVER_CHAT if channel == "601" else []
+        chat = CHAT if channel == "100" else SERVER_CHAT if channel in ("601", "1000", "710") else []
         messages = [message(i, a, t, m, channel) for i, (a, t, m) in enumerate(chat)]
+        if channel == "601":
+            messages[1]["stickers"] = [{"id": "1", "name": "Wave", "format": 3, "url": None},
+                                       {"id": "2", "name": "Echo", "format": 1, "url": str(pathlib.Path(__file__).resolve().parent.parent / "assets/extra/EchoAvatar.png")}]
         if channel == "100" and messages:
             # a reply with a reaction, and a file
             messages[3]["reply_to"] = messages[2]["id"]
@@ -98,6 +123,10 @@ for line in sys.stdin:
             messages.append(dict(message(len(messages), PEOPLE[0], "", 1, channel),
                                  attachments=[{"filename": "Saturday photos.zip", "type": "application/zip", "size": 48213000, "url": "https://example.com/p.zip"}]))
         out({"event": "history", "channel": channel, "older": False, "messages": list(reversed(messages))})
+    elif cmd == "forum":
+        out(forum(request.get("channel")))
+    elif cmd in ("new_post", "new_thread"):
+        out({"event": "thread_created", "parent": request["channel"], "id": str(int(time.time())), "name": request.get("title") or request.get("name")})
     elif cmd == "call":
         # a made-up call: it rings, then is answered, and the other side talks
         channel = request.get("channel")
