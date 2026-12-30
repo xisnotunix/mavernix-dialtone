@@ -59,17 +59,40 @@ Rectangle {
         removePicture = false
     }
 
+    // ProfileContainerView.nib as the real 6.1 drew it (reference/vm/nibs/ProfileContainerView.png):
+    // the picture 220 at 20, the lines from 269 to 20 before the edge, the small bold names of
+    // things ending at 377 and what they are at 391
+    readonly property color linkColor: "#007ec4"
+    // DashedLineBox: two on, one off
+    component Dashes: Item {
+        height: 1; clip: true
+        Row { spacing: 1; Repeater { model: Math.ceil(parent.parent.width / 3); Rectangle { width: 2; height: 1; color: "#d5d5d5" } } }
+    }
+    component Caption: Text {
+        width: 108; y: 10
+        horizontalAlignment: Text.AlignRight
+        font.family: profile.uiFont; font.pixelSize: 11; font.bold: true
+        color: "#4d000000"
+    }
+    component Value: Text {
+        x: 122; y: 10
+        width: parent.width - x; elide: Text.ElideRight
+        textFormat: Text.PlainText
+        font.family: profile.uiFont; font.pixelSize: 11
+        color: "black"
+    }
+
     // the bar with Back
     Rectangle {
         id: bar
-        width: parent.width; height: 44
+        width: parent.width; height: 49
         gradient: Gradient {
-            GradientStop { position: 0; color: "#f7f7f7" }
-            GradientStop { position: 1; color: "#ececec" }
+            GradientStop { position: 0; color: "#f8f8f8" }
+            GradientStop { position: 1; color: "#f0f0f0" }
         }
-        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: "#d0d0d0" }
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: "#cccccc" }
         PillButton {
-            x: 12; anchors.verticalCenter: parent.verticalCenter
+            x: 13; anchors.verticalCenter: parent.verticalCenter
             store: profile.store
             label: "Back"
             onClicked: profile.store.page = profile.backTo === "profile" ? "contacts" : profile.backTo
@@ -79,7 +102,7 @@ Rectangle {
     Flickable {
         y: bar.height
         width: parent.width; height: parent.height - y
-        contentHeight: body.height + 40
+        contentHeight: body.height + 20
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
@@ -87,12 +110,12 @@ Rectangle {
         Item {
             id: body
             width: parent.width
-            height: Math.max(picture.y + picture.height + 60, details.y + details.height)
+            height: foot.y + 58
 
             Rectangle {
                 id: picture
                 x: 20; y: 20
-                width: 194; height: 194
+                width: 220; height: 220
                 border.color: "#c8c8c8"
                 Image {
                     anchors.fill: parent; anchors.margins: 1
@@ -109,14 +132,14 @@ Rectangle {
                 spacing: 3
                 Text {
                     text: "Change Picture"
-                    font.family: profile.uiFont; font.pixelSize: 11; color: "#2a6fc9"
+                    font.family: profile.uiFont; font.pixelSize: 11; color: profile.linkColor
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                 onClicked: { profile.choosing = true; core.chooseFiles("Choose a Picture") } }
                 }
                 Text {
                     visible: !!profile.store.me?.avatar || profile.newPicture !== ""
                     text: "Remove Picture"
-                    font.family: profile.uiFont; font.pixelSize: 11; color: "#2a6fc9"
+                    font.family: profile.uiFont; font.pixelSize: 11; color: profile.linkColor
                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor
                                 onClicked: { profile.newPicture = ""; profile.removePicture = true } }
                 }
@@ -129,45 +152,38 @@ Rectangle {
 
             Column {
                 id: details
-                x: picture.x + picture.width + 36
-                y: 24
-                width: body.width - x - 24
-                spacing: 0
+                x: 269
+                width: body.width - x - 20
 
-                Text {
-                    text: profile.person?.name ?? ""
-                    font.family: profile.uiFont; font.pixelSize: 20; font.bold: true
-                    color: "#1e1e1e"
-                    width: parent.width; elide: Text.ElideRight
+                Item {
+                    width: parent.width; height: 87
+                    Text {
+                        x: 122; y: 26
+                        text: profile.person?.name ?? ""
+                        textFormat: Text.PlainText
+                        font.family: Theme.helveticaNeue; font.pixelSize: 21; font.bold: true
+                        color: "black"
+                        width: parent.width - x; elide: Text.ElideRight
+                    }
+                    Text {
+                        x: 122; y: 56
+                        width: parent.width - x; elide: Text.ElideRight
+                        text: (profile.info?.username || profile.person?.username || "") + (profile.info?.pronouns ? "  ·  " + profile.info.pronouns : "")
+                        textFormat: Text.PlainText
+                        font.family: profile.uiFont; font.pixelSize: 13
+                        color: "#80000000"
+                    }
                 }
-                Text {
-                    text: (profile.info?.username || profile.person?.username || "") + (profile.info?.pronouns ? "  ·  " + profile.info.pronouns : "")
-                    font.family: profile.uiFont; font.pixelSize: 12
-                    color: "#7d7d7d"
-                }
-                Item { width: 1; height: 16 }
-                Rectangle { width: parent.width; height: 1; color: "#dcdcdc" }
+                Dashes { width: parent.width }
 
                 // Mood: yours to write, someone else's to read
                 Item {
-                    width: parent.width; height: 44
-                    Text {
-                        anchors.right: parent.left; anchors.rightMargin: -90
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: "Mood"
-                        font.family: profile.uiFont; font.pixelSize: 12; color: "#8a8a8a"
-                    }
-                    Text {
-                        visible: !profile.mine
-                        x: 110; anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - x
-                        elide: Text.ElideRight
-                        text: profile.store.moods[profile.user] || "—"
-                        font.family: profile.uiFont; font.pixelSize: 12; color: "#222"
-                    }
+                    width: parent.width; height: 50
+                    Caption { y: 18; text: "Mood" }
+                    Value { visible: !profile.mine; y: 18; text: profile.store.moods[profile.user] || "—" }
                     Rectangle {
                         visible: profile.mine
-                        x: 110; anchors.verticalCenter: parent.verticalCenter
+                        x: 116; anchors.verticalCenter: parent.verticalCenter
                         width: Math.min(320, parent.width - x); height: 24
                         border.color: moodField.activeFocus ? "#7aa2d6" : "#c3c3c3"
                         TextInput {
@@ -181,19 +197,16 @@ Rectangle {
                         }
                     }
                 }
-                Rectangle { width: parent.width; height: 1; color: "#dcdcdc" }
+                Dashes { width: parent.width }
+                Item { width: 1; height: 10 }
 
                 // Status
                 Item {
-                    width: parent.width; height: 40
-                    Text {
-                        x: 40; anchors.verticalCenter: parent.verticalCenter
-                        text: "Status"
-                        font.family: profile.uiFont; font.pixelSize: 12; color: "#8a8a8a"
-                    }
+                    width: parent.width; height: 34
+                    Caption { y: 8; text: "Status" }
                     Row {
-                        x: 110; anchors.verticalCenter: parent.verticalCenter
-                        spacing: 6
+                        x: 120; y: 8
+                        spacing: 5
                         Image {
                             anchors.verticalCenter: parent.verticalCenter
                             source: profile.store.presenceImage(profile.mine
@@ -203,34 +216,28 @@ Rectangle {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: profile.store.statusTitle(profile.mine ? profile.store.myStatus : profile.store.presenceOf(profile.user))
-                            font.family: profile.uiFont; font.pixelSize: 12; color: "#222"
+                            font.family: profile.uiFont; font.pixelSize: 11; color: "black"
                         }
                     }
                 }
-                Rectangle { width: parent.width; height: 1; color: "#dcdcdc"; visible: !!profile.friend?.note }
                 Item {
                     visible: !!profile.friend?.note
-                    width: parent.width; height: visible ? 40 : 0
-                    Text { x: 46; anchors.verticalCenter: parent.verticalCenter; text: "Note"; font.family: profile.uiFont; font.pixelSize: 12; color: "#8a8a8a" }
-                    Text {
-                        x: 110; anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - x; elide: Text.ElideRight
-                        text: profile.friend?.note ?? ""
-                        font.family: profile.uiFont; font.pixelSize: 12; color: "#222"
-                    }
+                    width: parent.width; height: visible ? 34 : 0
+                    Caption { text: "Note" }
+                    Value { text: profile.friend?.note ?? "" }
                 }
                 // yours: the name others see, about you, your pronouns
                 Column {
                     visible: profile.mine
                     width: parent.width
                     spacing: 8
-                    topPadding: 10
+                    topPadding: 2
                     bottomPadding: 10
                     component Field: Rectangle {
                         property alias text: input.text
                         property alias input: input
                         property bool multiline: false
-                        x: 110
+                        x: 116
                         width: Math.min(320, parent.width - x)
                         height: multiline ? 64 : 24
                         border.color: input.activeFocus ? "#7aa2d6" : "#c3c3c3"
@@ -245,24 +252,21 @@ Rectangle {
                     }
                     Item {
                         width: parent.width; height: 24
-                        Text { anchors.right: parent.left; anchors.rightMargin: -100; anchors.verticalCenter: parent.verticalCenter
-                               text: "Name"; font.family: profile.uiFont; font.pixelSize: 12; color: "#8a8a8a" }
+                        Caption { y: 5; text: "Name" }
                         Field { id: nameField; text: profile.own?.name ?? profile.store.me?.name ?? "" }
                     }
                     Item {
                         width: parent.width; height: 64
-                        Text { anchors.right: parent.left; anchors.rightMargin: -100; y: 4
-                               text: "About"; font.family: profile.uiFont; font.pixelSize: 12; color: "#8a8a8a" }
+                        Caption { y: 5; text: "About Me" }
                         Field { id: bioField; multiline: true; text: profile.own?.bio ?? "" }
                     }
                     Item {
                         width: parent.width; height: 24
-                        Text { anchors.right: parent.left; anchors.rightMargin: -100; anchors.verticalCenter: parent.verticalCenter
-                               text: "Pronouns"; font.family: profile.uiFont; font.pixelSize: 12; color: "#8a8a8a" }
+                        Caption { y: 5; text: "Pronouns" }
                         Field { id: pronounsField; text: profile.own?.pronouns ?? "" }
                     }
                     Row {
-                        x: 110
+                        x: 116
                         spacing: 10
                         PillButton {
                             store: profile.store
@@ -284,23 +288,23 @@ Rectangle {
                 Item {
                     visible: !profile.mine && !!profile.info?.bio
                     width: parent.width; height: visible ? bio.implicitHeight + 20 : 0
-                    Text { x: 46; y: 10; text: "About"; font.family: profile.uiFont; font.pixelSize: 12; color: "#8a8a8a" }
+                    Caption { text: "About Me" }
                     Text {
                         id: bio
-                        x: 110; y: 10; width: parent.width - x
+                        x: 122; y: 10; width: parent.width - x
                         wrapMode: Text.Wrap
                         text: profile.info?.bio ?? ""
-                        font.family: profile.uiFont; font.pixelSize: 12; color: "#222"
+                        font.family: profile.uiFont; font.pixelSize: 11; color: "black"
                     }
                 }
                 // their roles on this server, in their colours
                 Item {
                     visible: profile.roles.length > 0
                     width: parent.width; height: visible ? roleFlow.height + 20 : 0
-                    Text { x: 46; y: 12; text: "Roles"; font.family: profile.uiFont; font.pixelSize: 12; color: "#8a8a8a" }
+                    Caption { text: "Roles" }
                     Flow {
                         id: roleFlow
-                        x: 110; y: 10; width: parent.width - x
+                        x: 122; y: 8; width: parent.width - x
                         spacing: 5
                         Repeater {
                             model: profile.roles
@@ -319,38 +323,34 @@ Rectangle {
                 // in common
                 Item {
                     visible: !profile.mine && ((profile.info?.mutual_servers ?? []).length + (profile.info?.mutual_friends ?? []).length) > 0
-                    width: parent.width; height: visible ? 36 : 0
-                    Text { x: 22; anchors.verticalCenter: parent.verticalCenter; text: "In common"; font.family: profile.uiFont; font.pixelSize: 12; color: "#8a8a8a" }
-                    Text {
-                        x: 110; anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - x; elide: Text.ElideRight
+                    width: parent.width; height: visible ? 34 : 0
+                    Caption { text: "In common" }
+                    Value {
                         text: {
                             const names = (profile.info?.mutual_servers ?? []).map(id => profile.store.servers.find(s => s.id === id)?.name).filter(n => !!n)
                             const friends = (profile.info?.mutual_friends ?? []).length
                             return names.join(", ") + (friends ? (names.length ? " · " : "") + friends + (friends === 1 ? " friend" : " friends") : "")
                         }
-                        font.family: profile.uiFont; font.pixelSize: 12; color: "#222"
                     }
                 }
                 // connected accounts
                 Item {
                     visible: (profile.info?.connections ?? []).length > 0
-                    width: parent.width; height: visible ? 36 : 0
-                    Text { x: 24; anchors.verticalCenter: parent.verticalCenter; text: "Accounts"; font.family: profile.uiFont; font.pixelSize: 12; color: "#8a8a8a" }
-                    Text {
-                        x: 110; anchors.verticalCenter: parent.verticalCenter
-                        width: parent.width - x; elide: Text.ElideRight
+                    width: parent.width; height: visible ? 34 : 0
+                    Caption { text: "Accounts" }
+                    Value {
                         text: (profile.info?.connections ?? []).map(c => c.kind + ": " + c.name + (c.verified ? " ✓" : "")).join("   ")
-                        font.family: profile.uiFont; font.pixelSize: 12; color: "#222"
                     }
                 }
-                Rectangle { width: parent.width; height: 1; color: "#dcdcdc" }
-                Item { width: 1; height: 18 }
+            }
+            Dashes { id: foot; x: 20; y: Math.max(291, details.height + 12); width: body.width - 40 }
+            Item {
+                // (under what is told of them, further left where that doesn't fit)
+                x: Math.max(20, Math.min(391, body.width - 20 - childrenRect.width)); y: foot.y + 18
 
                 // someone else: write to them, call them
                 Row {
                     visible: !profile.mine
-                    x: 110
                     spacing: 8
                     PillButton {
                         store: profile.store
@@ -373,7 +373,6 @@ Rectangle {
                 }
                 Row {
                     visible: profile.mine
-                    x: 110
                     spacing: 8
                     PillButton { store: profile.store; label: "Preferences…"; onClicked: profile.store.showPreferences("general") }
                     PillButton { store: profile.store; label: "Sign Out"; onClicked: profile.store.signOut() }

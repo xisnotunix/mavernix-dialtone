@@ -6,7 +6,10 @@
 
 #include <QObject>
 #include <QProcess>
+#include <QTemporaryDir>
 #include <QVariantMap>
+
+#include <memory>
 
 // the folder with app/qml, assets, chat-style and data: DIALTONE_DATA (an AppImage's, unpacked
 // where it was started), else the one it was built for
@@ -36,6 +39,11 @@ class Core : public QObject
     // the right and top edges: how the incoming call panel is dragged about
     Q_INVOKABLE void placeLayer(QObject* window, int right, int top) const;
     Q_INVOKABLE void copy(const QString& text) const;
+    // a picture on the clipboard (a screenshot, "Copy Image"), written as a PNG into a folder only
+    // this user can read: its path, or "" when there is none or there is text to paste.
+    // dropPicture takes it away again; what is left goes when Skype ends
+    Q_INVOKABLE QString clipboardPicture();
+    Q_INVOKABLE void dropPicture(const QString& path);
     Q_INVOKABLE QString logPath() const;
     // the desktop's own Open dialog (Mavernix's Finder, through the file chooser portal);
     // filesChosen carries the paths, nothing if it was cancelled
@@ -82,6 +90,7 @@ public:
     void start();
     void readLines();
 
+    std::unique_ptr<QTemporaryDir> pictureFolder;
     QProcess process;
     QByteArray unread;
     int restarts = 0;

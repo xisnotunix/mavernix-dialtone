@@ -92,7 +92,7 @@ Rectangle {
                 x: 64; y: 32
                 width: parent.width - x - 60
                 elide: Text.ElideRight
-                text: row.post.author ? row.post.author + ": " + (row.post.text || "a file") : ""
+                text: row.post.author ? row.post.author + ": " + (view.store.wordsOf(row.post.text) || "a file") : ""
                 textFormat: Text.PlainText
                 maximumLineCount: 1
                 font.family: Theme.ui; font.pixelSize: 11

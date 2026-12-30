@@ -15,7 +15,7 @@ Window {
     property var shown: null       // {channel, name, text, avatar}
     signal chosen(string channel)
 
-    // the corner ("topRight" or "bottomRight"), with room from the screen's edges
+    // the corner ("topLeft", "topRight", "bottomLeft" or "bottomRight"), with room from the screen's edges
     property string corner: "topRight"
     readonly property int gap: 12
 
@@ -24,8 +24,8 @@ Window {
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
     LayerShell.Window.layer: LayerShell.Window.LayerOverlay
-    LayerShell.Window.anchors: LayerShell.Window.AnchorRight
-        | (corner === "bottomRight" ? LayerShell.Window.AnchorBottom : LayerShell.Window.AnchorTop)
+    LayerShell.Window.anchors: (corner.endsWith("Left") ? LayerShell.Window.AnchorLeft : LayerShell.Window.AnchorRight)
+        | (corner.startsWith("bottom") ? LayerShell.Window.AnchorBottom : LayerShell.Window.AnchorTop)
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
     LayerShell.Window.exclusionZone: -1
     LayerShell.Window.scope: "dialtone-notification"

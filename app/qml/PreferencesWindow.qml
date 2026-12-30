@@ -41,26 +41,50 @@ Window {
         height: 58
         readonly property bool active: Window.active
         gradient: Gradient {
-            GradientStop { position: 0; color: toolbar.active ? "#d1d1d1" : "#eeeeee" }
-            GradientStop { position: 1; color: toolbar.active ? "#c2c2c2" : "#e0e0e0" }
+            GradientStop { position: 0; color: toolbar.active ? "#dadada" : "#eeeeee" }
+            GradientStop { position: 1; color: toolbar.active ? "#b1b1b1" : "#e0e0e0" }
         }
-        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: "#8e8e8e" }
+        Rectangle { anchors.bottom: parent.bottom; width: parent.width; height: 1; color: toolbar.active ? "#696969" : "#a0a0a0" }
         Row {
             x: 4
             height: parent.height
             Repeater {
                 model: window.panes
-                Rectangle {
+                // the chosen one: shaded in the middle and fading up and down, between two dark lines
+                // (reference/vm/06-prefs-5b)
+                Item {
+                    id: paneButton
                     required property var modelData
                     readonly property bool chosen: window.pane === modelData.id
-                    width: Math.max(56, label.implicitWidth + 12)
+                    width: Math.max(32, label.implicitWidth) + 11
                     height: toolbar.height - 1
-                    color: chosen ? "#00000022" : "transparent"
-                    Rectangle { visible: parent.chosen; width: 1; height: parent.height; color: "#00000030" }
-                    Rectangle { visible: parent.chosen; anchors.right: parent.right; width: 1; height: parent.height; color: "#00000030" }
+                    component Edge: Rectangle {
+                        property real strength: 1
+                        visible: paneButton.chosen
+                        width: 1; height: parent.height
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: "transparent" }
+                            GradientStop { position: 0.5; color: Qt.rgba(0, 0, 0, 0.46 * strength) }
+                            GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.05 * strength) }
+                        }
+                    }
+                    Rectangle {
+                        visible: paneButton.chosen
+                        anchors.fill: parent
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: "transparent" }
+                            GradientStop { position: 0.3; color: "#1b000000" }
+                            GradientStop { position: 0.75; color: "#1b000000" }
+                            GradientStop { position: 1; color: "#04000000" }
+                        }
+                    }
+                    Edge {}
+                    Edge { x: 1; strength: 0.25 }
+                    Edge { x: parent.width - 1; strength: 0.25 }
+                    Edge { x: parent.width }
                     Image {
                         anchors.horizontalCenter: parent.horizontalCenter
-                        y: 5
+                        y: 6
                         width: 32; height: 32
                         source: modelData.icon
                         sourceSize: Qt.size(64, 64)
@@ -72,6 +96,7 @@ Window {
                         text: modelData.title
                         font.family: window.uiFont; font.pixelSize: 11
                         color: "#2a2a2a"
+                        style: Text.Raised; styleColor: "#60ffffff"
                     }
                     MouseArea { anchors.fill: parent; onClicked: window.pane = modelData.id }
                 }
@@ -87,11 +112,13 @@ Window {
         "Message Received", "Message Sent", "New User", "Outgoing Call", "Remote Hangup", "Resume Call", "Touch Tone Dial Up", "TripleBeep", "Voicemail"]
     function soundTitle(name) { return { "Login": "Sign In", "Logout": "Sign Out", "Hangup": "Hang Up", "Remote Hangup": "Remote Hang Up" }[name] ?? name }
 
-    // a Mac check box: a small white rounded square, a check when on
+    // a Mac check box: a small rounded square, blue with a check when on, or with a dash when
+    // only some of what it stands for is on (a click then turns all of it on)
     component Check: Item {
         id: check
         property string text
         property bool checked: false
+        property int checkState: checked ? Qt.Checked : Qt.Unchecked
         property bool active: true
         signal toggled(bool on)
         implicitWidth: line.implicitWidth
@@ -99,18 +126,23 @@ Window {
         opacity: active ? 1 : 0.45
         Row {
             id: line
-            spacing: 6
+            spacing: 5
             anchors.verticalCenter: parent.verticalCenter
             Rectangle {
+                id: box
                 width: 14; height: 14
                 radius: 3
                 anchors.verticalCenter: parent.verticalCenter
-                border.color: "#8a8a8a"
+                readonly property bool blue: check.checkState !== Qt.Unchecked
+                border.color: blue ? "#56569c" : "#8a8a8a"
                 gradient: Gradient {
-                    GradientStop { position: 0; color: "#ffffff" }
-                    GradientStop { position: 1; color: "#e6e6e6" }
+                    GradientStop { position: 0; color: box.blue ? "#d8ebff" : "#ffffff" }
+                    GradientStop { position: 0.5; color: box.blue ? "#90c8fb" : "#f3f3f3" }
+                    GradientStop { position: 1; color: box.blue ? "#c4effd" : "#e6e6e6" }
                 }
-                Text { anchors.centerIn: parent; visible: check.checked; text: "✓"; font.pixelSize: 11; font.bold: true; color: "#202020" }
+                Rectangle { anchors.centerIn: parent; visible: check.checkState === Qt.PartiallyChecked; width: 8; height: 2; color: "#011832" }
+                // (the check reaches out of the square, as the Mac's does)
+                Text { anchors.centerIn: parent; anchors.horizontalCenterOffset: 1; anchors.verticalCenterOffset: -2; visible: check.checkState === Qt.Checked; text: "✓"; font.pixelSize: 16; font.bold: true; color: "#011832" }
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
@@ -122,7 +154,7 @@ Window {
         MouseArea {
             anchors.fill: parent
             enabled: check.active
-            onClicked: check.toggled(!check.checked)
+            onClicked: check.toggled(check.checkState !== Qt.Checked)
         }
     }
 
@@ -134,13 +166,33 @@ Window {
         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: parent.clicked() }
     }
 
+    // a pop-up menu's two small triangles
+    component Arrows: Canvas {
+        width: 5; height: 12
+        onPaint: {
+            const c = getContext("2d")
+            c.fillStyle = "#4a4a4a"
+            c.beginPath(); c.moveTo(0, 4.5); c.lineTo(2.5, 0.5); c.lineTo(5, 4.5); c.closePath(); c.fill()
+            c.beginPath(); c.moveTo(0, 7.5); c.lineTo(2.5, 11.5); c.lineTo(5, 7.5); c.closePath(); c.fill()
+        }
+    }
+
     // a pop-up menu, as a Mac one: white, rounded, the arrows on the right
     component PopUp: ComboBox {
         id: combo
         implicitWidth: 190
         implicitHeight: 22
         font.family: window.uiFont
-        font.pixelSize: 12
+        font.pixelSize: 13
+        // (Qt's own text field cut the letters' tails off)
+        contentItem: Text {
+            leftPadding: 8; topPadding: -6; bottomPadding: -6
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+            text: combo.displayText
+            font: combo.font
+            opacity: combo.enabled ? 1 : 0.5
+        }
         background: Rectangle {
             radius: 4
             border.color: "#9a9a9a"
@@ -149,13 +201,7 @@ Window {
                 GradientStop { position: 1; color: "#ececec" }
             }
         }
-        indicator: Text {
-            x: combo.width - width - 7
-            anchors.verticalCenter: parent.verticalCenter
-            text: "⬍"
-            font.pixelSize: 11
-            color: "#444"
-        }
+        indicator: Arrows { x: combo.width - width - 6; anchors.verticalCenter: parent.verticalCenter }
     }
 
     // --- the panes
@@ -172,89 +218,111 @@ Window {
             // Overview | Details
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter
-                y: 14
+                y: 20
                 z: 2
                 Repeater {
                     model: [{ id: "overview", title: "Overview" }, { id: "details", title: "Details" }]
+                    // two halves of one white button, the chosen one pressed in (dark grey)
                     Rectangle {
+                        id: half
                         required property var modelData
                         required property int index
                         readonly property bool chosen: window.tab === modelData.id
                         width: tabLabel.implicitWidth + 24
-                        height: 22
-                        radius: 4
-                        border.color: "#8d8d8d"
-                        color: chosen ? "#8f8f8f" : "#f6f6f6"
+                        height: 21
+                        topLeftRadius: index === 0 ? 4 : 0; bottomLeftRadius: topLeftRadius
+                        topRightRadius: index === 1 ? 4 : 0; bottomRightRadius: topRightRadius
+                        color: chosen ? "#646464" : "#949494"
+                        Rectangle {
+                            x: half.index === 0 ? 1 : 0; y: 1
+                            width: parent.width - 1; height: parent.height - 2
+                            topLeftRadius: half.index === 0 ? 3 : 0; bottomLeftRadius: topLeftRadius
+                            topRightRadius: half.index === 1 ? 3 : 0; bottomRightRadius: topRightRadius
+                            gradient: Gradient {
+                                GradientStop { position: 0; color: half.chosen ? "#707070" : "#ffffff" }
+                                GradientStop { position: 0.2; color: half.chosen ? "#8c8c8c" : "#ffffff" }
+                                GradientStop { position: 0.52; color: half.chosen ? "#949494" : "#f3f3f3" }
+                                GradientStop { position: 0.55; color: half.chosen ? "#959595" : "#ececec" }
+                                GradientStop { position: 1; color: half.chosen ? "#a4a4a4" : "#f2f2f2" }
+                            }
+                        }
                         Text {
                             id: tabLabel
                             anchors.centerIn: parent
                             text: modelData.title
-                            font.family: window.uiFont; font.pixelSize: 12
-                            color: parent.chosen ? "white" : "#222"
+                            font.family: window.uiFont; font.pixelSize: 13
+                            color: parent.chosen ? "white" : "black"
                         }
                         MouseArea { anchors.fill: parent; onClicked: window.tab = modelData.id }
                     }
                 }
             }
             Rectangle {
-                x: 18; y: 25
-                width: parent.width - 36
+                x: 20; y: 30
+                width: parent.width - 40
                 height: parent.height - y - 18
                 radius: 5
                 color: "#e3e3e3"
                 border.color: "#c2c2c2"
 
-                Column {
+                // Overview, measured on reference/vm/06-prefs-5 (the last line on reference/28)
+                Item {
                     visible: window.tab === "overview"
-                    x: 110; y: 24
-                    spacing: 9
                     Check {
+                        x: 140; y: 18
                         text: "Display visual notifications"
                         checked: window.store.prefs.notifyVisual
                         onToggled: on => window.store.prefs.notifyVisual = on
                     }
-                    Row {
-                        x: 22; spacing: 8
-                        Text { width: 54; horizontalAlignment: Text.AlignRight; anchors.verticalCenter: parent.verticalCenter; text: "Using:"; font.family: window.uiFont; font.pixelSize: 13 }
-                        PopUp {
-                            enabled: window.store.prefs.notifyVisual
-                            model: ["Built-in notifications", "Notification Center"]
-                            currentIndex: window.store.prefs.notifyUsing === "center" ? 1 : 0
-                            onActivated: index => window.store.prefs.notifyUsing = index === 1 ? "center" : "builtin"
-                        }
+                    Label { x: 140; y: 44; width: 73; horizontalAlignment: Text.AlignRight; text: "Using:" }
+                    PopUp {
+                        x: 220; y: 41; width: 200
+                        font.pixelSize: 13
+                        enabled: window.store.prefs.notifyVisual
+                        model: ["Built-in notifications", "Notification Center"]
+                        currentIndex: window.store.prefs.notifyUsing === "center" ? 1 : 0
+                        onActivated: index => window.store.prefs.notifyUsing = index === 1 ? "center" : "builtin"
                     }
-                    Row {
-                        x: 22; spacing: 8
-                        Text { width: 54; horizontalAlignment: Text.AlignRight; anchors.verticalCenter: parent.verticalCenter; text: "Position:"; font.family: window.uiFont; font.pixelSize: 13 }
-                        PopUp {
-                            enabled: window.store.prefs.notifyVisual && window.store.prefs.notifyUsing !== "center"
-                            model: ["Top Right", "Bottom Right"]
-                            currentIndex: window.store.prefs.notifyPosition === "bottomRight" ? 1 : 0
-                            onActivated: index => window.store.prefs.notifyPosition = index === 1 ? "bottomRight" : "topRight"
-                        }
+                    Label { x: 140; y: 70; width: 73; horizontalAlignment: Text.AlignRight; text: "Position:" }
+                    PopUp {
+                        readonly property var corners: ["topLeft", "topRight", "bottomLeft", "bottomRight"]
+                        x: 220; y: 67; width: 200
+                        font.pixelSize: 13
+                        enabled: window.store.prefs.notifyVisual && window.store.prefs.notifyUsing !== "center"
+                        model: ["Top Left", "Top Right", "Bottom Left", "Bottom Right"]
+                        currentIndex: Math.max(0, corners.indexOf(window.store.prefs.notifyPosition))
+                        onActivated: index => window.store.prefs.notifyPosition = corners[index]
                     }
-                    Item { width: 1; height: 6 }
                     Check {
+                        x: 140; y: 106
                         text: "Play sounds related to calls"
-                        checked: window.store.prefs.soundCalls
-                        onToggled: on => window.store.prefs.soundCalls = on
+                        checkState: window.store.soundsOf("soundCalls")
+                        onToggled: on => window.store.setSounds("soundCalls", on)
                     }
                     Check {
+                        x: 140; y: 132
                         text: "Play sounds related to messages"
-                        checked: window.store.prefs.soundMessages
-                        onToggled: on => window.store.prefs.soundMessages = on
+                        checkState: window.store.soundsOf("soundMessages")
+                        onToggled: on => window.store.setSounds("soundMessages", on)
                     }
                     Check {
+                        x: 140; y: 158
                         text: "Play sounds related to contact availability"
-                        checked: window.store.prefs.soundAvailability
-                        onToggled: on => window.store.prefs.soundAvailability = on
+                        checkState: window.store.soundsOf("soundAvailability")
+                        onToggled: on => window.store.setSounds("soundAvailability", on)
+                    }
+                    Check {
+                        x: 140; y: 184
+                        text: "Stop notifications while recording or sharing screens"
+                        checked: window.store.prefs.stopWhileSharing
+                        onToggled: on => window.store.prefs.stopWhileSharing = on
                     }
                 }
                 // Details (AlertsPreferencesView.nib, reference/vm/06-prefs-5b): what one event does
                 Item {
                     id: details
                     visible: window.tab === "details"
-                    anchors.fill: parent
+                    anchors { fill: parent; leftMargin: 12; topMargin: -2 }
                     property string chosen: "signIn"
                     readonly property var state: { window.store.eventChanges; return window.store.eventState(chosen) }
                     function change(what) { window.store.changeEvent(chosen, what) }
@@ -271,7 +339,10 @@ Window {
                         opacity: enabled ? 1 : 0.5
                         gradient: Gradient {
                             GradientStop { position: 0; color: "#ffffff" }
-                            GradientStop { position: 1; color: "#ececec" }
+                            GradientStop { position: 0.3; color: "#fdfdfd" }
+                            GradientStop { position: 0.52; color: "#f3f3f3" }
+                            GradientStop { position: 0.55; color: "#ececec" }
+                            GradientStop { position: 1; color: "#f2f2f2" }
                         }
                         Image { visible: pop.icon !== ""; x: 7; anchors.verticalCenter: parent.verticalCenter; source: pop.icon }
                         Text {
@@ -280,7 +351,7 @@ Window {
                             text: pop.label
                             font.family: window.uiFont; font.pixelSize: 13
                         }
-                        Text { x: parent.width - width - 7; anchors.verticalCenter: parent.verticalCenter; text: "⬍"; font.pixelSize: 11; color: "#444" }
+                        Arrows { x: parent.width - width - 6; anchors.verticalCenter: parent.verticalCenter }
                         MouseArea { anchors.fill: parent; onClicked: pop.pressed() }
                     }
                     component Horn: Image {
@@ -523,8 +594,8 @@ Window {
                     }
                     Check {
                         text: "Play sounds related to calls"
-                        checked: window.store.prefs.soundCalls
-                        onToggled: on => window.store.prefs.soundCalls = on
+                        checkState: window.store.soundsOf("soundCalls")
+                        onToggled: on => window.store.setSounds("soundCalls", on)
                     }
                     Item { width: 1; height: 6 }
                     Note { width: 420; text: "Calls ring the people of a conversation. A server's voice channel is joined, not rung." }
@@ -565,80 +636,118 @@ Window {
                     }
                     Check {
                         text: "Play sounds related to messages"
-                        checked: window.store.prefs.soundMessages
-                        onToggled: on => window.store.prefs.soundMessages = on
+                        checkState: window.store.soundsOf("soundMessages")
+                        onToggled: on => window.store.setSounds("soundMessages", on)
                     }
                 }
             }
         }
 
-        // Audio/Video: the microphone and speakers, their levels, Discord's voice processing
+        // Audio/Video (AVPreferencesView.nib, reference/vm/nibs): the microphone with its level, the
+        // speakers with their volume, the camera. Ringing ("Ring on All Devices") is left out: the
+        // window's sounds play where the system plays them. What the core doesn't report isn't shown.
         Item {
+            id: av
             anchors.fill: parent
             visible: window.pane === "av"
-            onVisibleChanged: if (visible) core.send({ cmd: "audio", refresh: true })
             readonly property var audio: window.store.audio
-            Box {
-                Column {
-                    x: 20; y: 20
-                    spacing: 10
-                    Row {
-                        spacing: 10
-                        Label { anchors.verticalCenter: parent.verticalCenter; text: "Microphone:" }
-                        PopUp {
-                            implicitWidth: 260
-                            readonly property var choices: [["", "System default"]].concat(window.store.audio?.inputs ?? [])
-                            model: choices.map(c => c[1])
-                            currentIndex: Math.max(0, choices.findIndex(c => c[0] === window.store.prefs.audioInput))
-                            onActivated: index => { window.store.prefs.audioInput = choices[index][0]; window.store.applyAudio() }
-                        }
-                    }
-                    Row {
-                        spacing: 10
-                        Label { anchors.verticalCenter: parent.verticalCenter; text: "Microphone level:" }
-                        Slider {
-                            width: 260
-                            from: 0; to: 200; stepSize: 5
-                            value: window.store.prefs.inputPercent
-                            onMoved: { window.store.prefs.inputPercent = value; window.store.applyAudio() }
-                        }
-                    }
-                    Row {
-                        spacing: 10
-                        Label { anchors.verticalCenter: parent.verticalCenter; text: "Speakers:" }
-                        PopUp {
-                            implicitWidth: 260
-                            readonly property var choices: [["", "System default"]].concat(window.store.audio?.outputs ?? [])
-                            model: choices.map(c => c[1])
-                            currentIndex: Math.max(0, choices.findIndex(c => c[0] === window.store.prefs.audioOutput))
-                            onActivated: index => { window.store.prefs.audioOutput = choices[index][0]; window.store.applyAudio() }
-                        }
-                    }
-                    Row {
-                        spacing: 10
-                        Label { anchors.verticalCenter: parent.verticalCenter; text: "Speaker volume:" }
-                        Slider {
-                            width: 260
-                            from: 0; to: 200; stepSize: 5
-                            value: window.store.prefs.outputPercent
-                            onMoved: { window.store.prefs.outputPercent = value; window.store.applyAudio() }
-                        }
-                    }
-                    Row {
-                        spacing: 10
-                        Label { anchors.verticalCenter: parent.verticalCenter; text: "Voice processing:" }
-                        PopUp {
-                            implicitWidth: 260
-                            model: ["Voice isolation", "Studio"]
-                            currentIndex: window.store.prefs.voiceProfile === "Studio" ? 1 : 0
-                            onActivated: index => { window.store.prefs.voiceProfile = index === 1 ? "Studio" : "VoiceIsolation"; window.store.applyAudio() }
-                        }
-                    }
-                    Note {
-                        x: 160; width: 300
-                        text: window.store.audio?.status || "Changes apply to the call you're in at once."
-                    }
+            readonly property var prefs: window.store.prefs
+            readonly property bool showing: visible && window.visible && window.visibility !== Window.Minimized
+            onShowingChanged: if (showing) core.send({ cmd: "audio", refresh: true })
+            // the microphone is listened to only while this pane shows
+            readonly property bool metering: showing && !!audio?.meter
+            onMeteringChanged: { core.send({ cmd: "audio", meter: metering }); if (!metering) window.store.micLevel = null }
+            // Skype's switch; off is Discord's "Studio": the sound as the microphone gives it
+            readonly property bool automatic: prefs.voiceProfile !== "Studio"
+
+            readonly property int checkY: audio?.meter ? 73 : 50
+            readonly property int speakersY: checkY + 33 + (micSlider.visible ? 28 : 0)
+            readonly property int lineY: speakersY + 66
+
+            // a menu of devices, the system's own first
+            component Devices: Pop {
+                id: devices
+                property var list: []
+                property string chosen
+                signal picked(string id)
+                readonly property var choices: [["", "System default"]].concat(list)
+                x: 203; width: 278
+                label: (choices.find(c => c[0] === chosen) ?? choices[0])[1]
+                FontMetrics { id: letters; font.family: window.uiFont; font.pixelSize: 13 }
+                onPressed: {
+                    picker.width = Math.min(window.width - 40, Math.max(width, 48 + Math.max(...choices.map(c => letters.advanceWidth(c[1])))))
+                    picker.entries = choices.map(c => ({ text: letters.elidedText(c[1], Text.ElideRight, picker.width - 40),
+                        checked: c[0] === chosen, action: () => { picked(c[0]); window.store.applyAudio() } }))
+                    picker.popupAt(devices, -13, -4)
                 }
+            }
+
+            Label { x: 46; y: 22; text: "Microphone:" }
+            Devices {
+                y: 20
+                list: av.audio?.inputs ?? []
+                chosen: av.prefs.audioInput
+                onPicked: id => av.prefs.audioInput = id
+            }
+            // the level, in Skype's blue cells: -60 dB and below is silence
+            Row {
+                id: meter
+                visible: !!av.audio?.meter
+                x: 206; y: 50
+                spacing: 8
+                readonly property int lit: window.store.micLevel === null ? 0
+                    : Math.max(0, Math.min(18, Math.round((window.store.micLevel + 60) / 60 * 18)))
+                Repeater {
+                    model: 18
+                    Image { required property int index; source: window.store.image(index < meter.lit ? "AVSoundTestOn" : "AVSoundTestOff") }
+                }
+            }
+            Check {
+                x: 204; y: av.checkY - 2
+                text: "Automatically adjust microphone settings"
+                checked: av.automatic
+                onToggled: on => { av.prefs.voiceProfile = on ? "VoiceIsolation" : "Studio"; window.store.applyAudio() }
+            }
+            // by hand: how loud the microphone is
+            Label { visible: micSlider.visible; x: 46; y: micSlider.y; text: "Microphone level:" }
+            MacSlider {
+                id: micSlider
+                visible: !av.automatic || av.prefs.inputPercent !== 100 || pressed
+                x: 204; y: av.checkY + 25; width: 276
+                from: 0; to: 200; stepSize: 5
+                value: av.prefs.inputPercent
+                onMoved: { av.prefs.inputPercent = value; window.store.applyAudio() }
+            }
+            Label { x: 46; y: av.speakersY + 2; text: "Speakers:" }
+            Devices {
+                y: av.speakersY
+                list: av.audio?.outputs ?? []
+                chosen: av.prefs.audioOutput
+                onPicked: id => av.prefs.audioOutput = id
+            }
+            Label { x: 46; y: av.speakersY + 30; text: "Volume:" }
+            MacSlider {
+                x: 204; y: av.speakersY + 29; width: 276
+                from: 0; to: 200; stepSize: 5
+                value: av.prefs.outputPercent
+                onMoved: { av.prefs.outputPercent = value; window.store.applyAudio() }
+            }
+            Rectangle { x: 20; y: av.lineY; width: parent.width - 40; height: 1; color: "#898989" }
+            Label { visible: camera.visible; x: 46; y: camera.y + 2; text: "Camera:" }
+            Devices {
+                id: camera
+                visible: !!av.audio?.cameras
+                enabled: list.length > 0
+                y: av.lineY + 17
+                list: av.audio?.cameras ?? []
+                chosen: av.prefs.cameraDevice
+                onPicked: id => av.prefs.cameraDevice = id
+                label: list.length ? (choices.find(c => c[0] === chosen) ?? choices[0])[1] : "No Camera"
+            }
+            // what is wrong with the devices, when something is
+            Note {
+                x: 204; y: av.lineY + (camera.visible ? 50 : 14); width: 276
+                text: ["Audio devices loaded", "Looking for audio devices…"].includes(av.audio?.status) ? "" : av.audio?.status ?? ""
             }
         }
 
@@ -655,8 +764,8 @@ Window {
                     Item { width: 1; height: 6 }
                     Check {
                         text: "Play sounds related to contact availability"
-                        checked: window.store.prefs.soundAvailability
-                        onToggled: on => window.store.prefs.soundAvailability = on
+                        checkState: window.store.soundsOf("soundAvailability")
+                        onToggled: on => window.store.setSounds("soundAvailability", on)
                     }
                 }
             }

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Dialtone's own pictures, drawn into assets/extra (nothing here is taken from anyone's app):
-Dialtone.png: the program's icon. EchoAvatar, CallShareScreen(On), SearchFieldGlass, PrefsGeneral,
-PrefsAdvanced.
+Dialtone.png: the program's icon. EchoAvatar, CallShareScreen(On), CallSmallDeafen(ed), SearchFieldGlass, PrefsGeneral,
+PrefsAdvanced, HomeRefresh, SidebarMuted.
 chat-style/filetypes: a page for each kind of file sent.
 SourceServers(.png, @2x, Selected): the Servers tab, a stack of three servers, flat
 #6e7887 like SourceContacts/SourceHistory, white when selected.
@@ -33,42 +33,76 @@ def servers(scale, colour):
     return glyph
 
 
+def shaded(mask, stops):
+    """A mask filled with a gradient from top to bottom: stops [(0..1, grey or colour)]."""
+    fill = Image.new("RGBA", mask.size)
+    draw = ImageDraw.Draw(fill)
+    for y in range(mask.height):
+        at = y / mask.height
+        (a, first), (b, second) = next(((p, q) for p, q in zip(stops, stops[1:]) if at <= q[0]), stops[-2:])
+        part = min(1, max(0, (at - a) / (b - a)))
+        draw.line([0, y, mask.width, y], fill=tuple(round(m + (n - m) * part) for m, n in zip(first, second)))
+    fill.putalpha(mask)
+    return fill
+
+
 def general(scale):
-    """Preferences › General: a light switch on a plate, as OS X's General pane icon."""
+    """Preferences › General: a light switch, a white plate with a screw in each corner."""
     big = 8
     size = 32 * scale * big
-    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
     u = size / 32
-    # the plate: light grey, rounded, a darker edge
-    draw.rounded_rectangle([9 * u, 3 * u, 23 * u, 29 * u], radius=2.5 * u, fill=(214, 214, 214, 255), outline=(120, 120, 120, 255), width=int(0.8 * u))
-    draw.rounded_rectangle([10 * u, 4 * u, 22 * u, 15 * u], radius=2 * u, fill=(238, 238, 238, 255))
-    # the toggle, up, and the screws
-    draw.rounded_rectangle([13 * u, 8 * u, 19 * u, 21 * u], radius=1.5 * u, fill=(245, 245, 245, 255), outline=(105, 105, 105, 255), width=int(0.8 * u))
-    draw.rectangle([13.6 * u, 8.6 * u, 18.4 * u, 13 * u], fill=(255, 255, 255, 255))
-    for y in (5.2, 25.6):
-        draw.ellipse([15 * u, y * u, 17 * u, (y + 2) * u], fill=(140, 140, 140, 255))
+    # the plate's shadow, under its lower edge
+    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    ImageDraw.Draw(image).rectangle([1.6 * u, 3 * u, 30.4 * u, 30.6 * u], fill=(0, 0, 0, 90))
+    image = image.filter(ImageFilter.GaussianBlur(0.5 * u))
+    draw = ImageDraw.Draw(image)
+    draw.rounded_rectangle([1.5 * u, 2 * u, 30.5 * u, 30 * u], radius=0.6 * u, fill=(168, 168, 168, 255))
+    plate = Image.new("L", (size, size), 0)
+    ImageDraw.Draw(plate).rounded_rectangle([2 * u, 2.2 * u, 30 * u, 29.2 * u], radius=0.5 * u, fill=255)
+    image.alpha_composite(shaded(plate, [(0, (255, 255, 255)), (1, (243, 243, 243))]))
+    draw = ImageDraw.Draw(image)
+    for x in (5, 27):
+        for y in (5.4, 25.6):
+            draw.ellipse([(x - 1.4) * u, (y - 1.4) * u, (x + 1.4) * u, (y + 1.4) * u], fill=(158, 158, 162, 255))
+            draw.ellipse([(x - 1.2) * u, (y - 0.9) * u, (x + 0.9) * u, (y + 1.2) * u], fill=(226, 226, 230, 255))
+    # the lever, down, its shadow falling to the right
+    shadow = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    ImageDraw.Draw(shadow).polygon([(17 * u, 13 * u), (19.6 * u, 15 * u), (20.6 * u, 24.5 * u), (16 * u, 23.6 * u)], fill=(0, 0, 0, 120))
+    image.alpha_composite(shadow.filter(ImageFilter.GaussianBlur(0.7 * u)))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle([13 * u, 10.5 * u, 18.8 * u, 20.5 * u], fill=(112, 112, 112, 255))
+    draw.rectangle([14 * u, 12 * u, 17.8 * u, 14.6 * u], fill=(236, 236, 236, 255))
+    draw.polygon([(14 * u, 15.4 * u), (17.8 * u, 15.4 * u), (18.3 * u, 22.6 * u), (13.6 * u, 22.6 * u)], fill=(255, 255, 255, 255), outline=(150, 150, 150, 255), width=int(0.4 * u))
     return image.resize((32 * scale, 32 * scale), Image.LANCZOS)
 
 
 def advanced(scale):
-    """Preferences › Advanced: a gear."""
+    """Preferences › Advanced: a blue-grey steel gear, light from above."""
     big = 8
     size = 32 * scale * big
-    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    draw = ImageDraw.Draw(image)
     u = size / 32
-    edge, body = (105, 105, 105, 255), (190, 190, 190, 255)
-    for grow, colour in ((0.7, edge), (0, body)):
-        for tooth in range(10):
-            angle = math.tau * tooth / 10
+
+    def gear(grow):
+        mask = Image.new("L", (size, size), 0)
+        draw = ImageDraw.Draw(mask)
+        for tooth in range(13):
+            angle = math.tau * (tooth / 13 - 0.255)
             along, across = (math.cos(angle), math.sin(angle)), (-math.sin(angle), math.cos(angle))
-            corners = [(8, -2.3 - grow), (13 + grow, -1.6 - grow), (13 + grow, 1.6 + grow), (8, 2.3 + grow)]
-            draw.polygon([((16 + r * along[0] + w * across[0]) * u, (16 + r * along[1] + w * across[1]) * u) for r, w in corners], fill=colour)
-        draw.ellipse([(6 - grow) * u, (6 - grow) * u, (26 + grow) * u, (26 + grow) * u], fill=colour)
-    draw.ellipse([8.5 * u, 8.5 * u, 23.5 * u, 23.5 * u], fill=(226, 226, 226, 255), outline=(150, 150, 150, 255), width=int(0.6 * u))
-    draw.ellipse([12.2 * u, 12.2 * u, 19.8 * u, 19.8 * u], fill=edge)
-    draw.ellipse([13 * u, 13 * u, 19 * u, 19 * u], fill=(0, 0, 0, 0))
+            corners = [(9, -2.5 - grow), (15 + grow, -1.4 - grow), (15 + grow, 1.4 + grow), (9, 2.5 + grow)]
+            draw.polygon([((16 + r * along[0] + w * across[0]) * u, (16 + r * along[1] + w * across[1]) * u) for r, w in corners], fill=255)
+        draw.ellipse([(5.2 - grow) * u, (5.2 - grow) * u, (26.8 + grow) * u, (26.8 + grow) * u], fill=255)
+        draw.ellipse([(10.3 + grow) * u, (10.3 + grow) * u, (21.7 - grow) * u, (21.7 - grow) * u], fill=0)
+        return mask
+
+    image = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    ImageDraw.Draw(image).ellipse([5 * u, 30 * u, 27 * u, 31.6 * u], fill=(0, 0, 0, 110))
+    image = image.filter(ImageFilter.GaussianBlur(0.5 * u))
+    image.alpha_composite(shaded(gear(0.45), [(0, (112, 128, 158)), (1, (50, 56, 84))]))
+    image.alpha_composite(shaded(gear(-0.45), [(0.05, (192, 210, 238)), (0.45, (158, 172, 204)), (1, (98, 106, 140))]))
+    # the ring round the hole
+    ring = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    ImageDraw.Draw(ring).ellipse([8.2 * u, 8.2 * u, 23.8 * u, 23.8 * u], outline=(60, 70, 110, 70), width=int(0.6 * u))
+    image.alpha_composite(ring)
     return image.resize((32 * scale, 32 * scale), Image.LANCZOS)
 
 
@@ -171,12 +205,69 @@ def page(kind):
     return image.resize((64, 64), Image.LANCZOS)
 
 
+def speaker(scale, off):
+    """The call bar's loudspeaker, 40 x 32, in the light grey of its microphone; crossed out in red when off."""
+    big = 8
+    u = scale * big
+    size = (40 * u, 32 * u)
+    mask = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(mask)
+    draw.rounded_rectangle([12 * u, 13 * u, 17 * u, 19 * u], radius=u, fill=255)
+    draw.polygon([(15 * u, 13.4 * u), (20 * u, 8.6 * u), (20 * u, 23.4 * u), (15 * u, 18.6 * u)], fill=255)
+    for radius in (4.5, 8):
+        draw.arc([(19.5 - radius) * u, (16 - radius) * u, (19.5 + radius) * u, (16 + radius) * u], -48, 48, fill=255, width=int(1.8 * u))
+    if off:
+        draw.line([12 * u, 24.6 * u, 28 * u, 8.6 * u], fill=0, width=int(4.4 * u))
+    ramp = Image.linear_gradient("L").resize(size).point(lambda v: 245 - v * 50 // 255)
+    image = Image.merge("RGBA", (ramp, ramp, ramp, mask))
+    if off:
+        ImageDraw.Draw(image).line([12.6 * u, 24 * u, 27.4 * u, 9.2 * u], fill=(255, 15, 35, 255), width=int(2 * u))
+    return image.resize((40 * scale, 32 * scale), Image.LANCZOS)
+
+
+def refresh(scale):
+    """Skype Home's refresh, 16 x 16: two arrows chasing each other, pale grey."""
+    big = 16
+    u = scale * big
+    image = Image.new("L", (16 * u, 16 * u), 0)
+    draw = ImageDraw.Draw(image)
+    # the upper arrow: from the right over the top, its head in the left corner; the lower is the same, half a turn on
+    draw.arc([2.6 * u, 2 * u, 14.2 * u, 14 * u], 205, 352, fill=255, width=int(2.4 * u))
+    draw.polygon([(1.6 * u, 0.6 * u), (1.6 * u, 7 * u), (7.6 * u, 7 * u)], fill=255)
+    mask = ImageChops.lighter(image, image.rotate(180, center=(8.2 * u, 8 * u))).resize((16 * scale, 16 * scale), Image.LANCZOS)
+    glyph = Image.new("RGBA", mask.size, (199, 199, 199, 0))
+    glyph.putalpha(mask)
+    return glyph
+
+
+def muted(scale):
+    """The sidebar's crossed microphone, 11 x 14: the call bar's, in the sidebar's own grey."""
+    big = 16
+    u = scale * big
+    size = (11 * u, 14 * u)
+    mask = Image.new("L", size, 0)
+    draw = ImageDraw.Draw(mask)
+    draw.rounded_rectangle([3.7 * u, 1 * u, 7.3 * u, 8 * u], radius=1.8 * u, fill=255)
+    draw.arc([2 * u, 3.6 * u, 9 * u, 10.4 * u], 0, 180, fill=255, width=int(1.1 * u))
+    draw.rectangle([5 * u, 10 * u, 6 * u, 12 * u], fill=255)
+    draw.rectangle([3.2 * u, 11.8 * u, 7.8 * u, 12.8 * u], fill=255)
+    draw.line([0.6 * u, 11.6 * u, 10.4 * u, 1.8 * u], fill=0, width=int(3 * u))
+    image = Image.new("RGBA", size, (125, 135, 150, 0))
+    image.putalpha(mask)
+    ImageDraw.Draw(image).line([0.9 * u, 11.3 * u, 10.1 * u, 2.1 * u], fill=(214, 48, 58, 255), width=int(1.3 * u))
+    return image.resize((11 * scale, 14 * scale), Image.LANCZOS)
+
+
 app_icon().save(OUT / "Dialtone.png")
 echo().save(OUT / "EchoAvatar.png")
 glass().save(OUT / "SearchFieldGlass.png")
 for scale, suffix in ((1, ""), (2, "@2x")):
+    speaker(scale, False).save(OUT / ("CallSmallDeafen%s.png" % suffix))
+    speaker(scale, True).save(OUT / ("CallSmallDeafened%s.png" % suffix))
     share(scale, (255, 255, 255, 255)).save(OUT / ("CallShareScreen%s.png" % suffix))
     share(scale, (122, 200, 60, 255)).save(OUT / ("CallShareScreenOn%s.png" % suffix))
+    refresh(scale).save(OUT / ("HomeRefresh%s.png" % suffix))
+    muted(scale).save(OUT / ("SidebarMuted%s.png" % suffix))
     # the menu bar's glyph, which make-tray.py puts the presence on
     glyph = Image.new("RGBA", (18 * scale, 18 * scale), (30, 30, 30, 0))
     glyph.putalpha(handset(18 * scale))

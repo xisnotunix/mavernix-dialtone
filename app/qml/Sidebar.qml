@@ -57,9 +57,11 @@ Rectangle {
             rows.push({ type: "header", title: "FAVORITES" })
             rows.push(...favorites.map(conversationRow))
         }
-        const recent = store.conversations.filter(c => !store.isFavorite(c.id) && match(store.title(c))).slice(0, 40)
-        if (recent.length) {
+        const recent = store.conversations.filter(c => !store.isFavorite(c.id) && match(store.title(c)) && (wanted !== "" || !store.isCleared(c))).slice(0, 40)
+        if (recent.length || store.drafting) {
             rows.push({ type: "header", title: "RECENT" })
+            // File › New Conversation, until someone is added to it
+            if (store.drafting) rows.push({ type: "conversation", id: store.draftId, title: "Untitled" })
             rows.push(...recent.map(conversationRow))
         }
         const servers = []
@@ -146,6 +148,18 @@ Rectangle {
         Qt.callLater(() => list.contentY = Math.max(0, Math.min(keep, list.contentHeight - list.height)))
     }
     Component.onCompleted: { shownKey = JSON.stringify(rows); shownRows = rows }
+
+    // a server's menu
+    MacMenu { id: serverMenu; parent: Overlay.overlay; width: 160 }
+    MacSheet { id: leaveSheet; parent: Overlay.overlay; store: sidebar.store }
+    // its owner can't leave it, and an older core can't do it: no menu then
+    function canLeave(server) {
+        return sidebar.store.features.includes("leave_server") && sidebar.store.servers.some(s => s.id === server && s.can_leave === true)
+    }
+    function askLeave(server, name) {
+        leaveSheet.confirm("Are you sure you want to leave “" + name + "”?", "You will need a new invite to come back.", "Leave",
+                           () => sidebar.store.leaveServer(server))
+    }
 
     ListView {
         id: list
@@ -359,11 +373,14 @@ Rectangle {
                             font.family: sidebar.uiFont; font.pixelSize: 11
                             color: "#4a5563"
                         }
-                        Text {
-                            anchors.verticalCenter: parent.verticalCenter
-                            visible: modelData.muted || modelData.video || modelData.streaming
-                            text: (modelData.muted ? "🔇" : "") + (modelData.video ? " 📷" : "") + (modelData.streaming ? " LIVE" : "")
-                            font.pixelSize: 9; color: "#c0392b"
+                        // microphone off, camera on, sharing the screen
+                        Image { objectName: "muted"; visible: !!modelData.muted; anchors.verticalCenter: parent.verticalCenter; source: sidebar.store.extra("SidebarMuted") }
+                        Image { objectName: "camera"; visible: !!modelData.video; anchors.verticalCenter: parent.verticalCenter; source: sidebar.store.image("ContactsVideo") }
+                        Image {
+                            objectName: "sharing"
+                            visible: !!modelData.streaming; anchors.verticalCenter: parent.verticalCenter
+                            width: 12; height: 11; mipmap: true; opacity: 0.45
+                            source: sidebar.store.image("ScreenShareOff")
                         }
                     }
                 }
@@ -372,8 +389,15 @@ Rectangle {
             MouseArea {
                 width: parent.width; height: row.rowHeight
                 enabled: row.modelData.type !== "header" && row.modelData.type !== "space"
-                onClicked: {
+                acceptedButtons: row.modelData.type === "server" ? Qt.LeftButton | Qt.RightButton : Qt.LeftButton
+                onClicked: mouse => {
                     const data = row.modelData
+                    if (mouse.button === Qt.RightButton) {
+                        if (!sidebar.canLeave(data.id)) return
+                        serverMenu.entries = [{ text: "Leave Server…", action: () => sidebar.askLeave(data.id, data.title) }]
+                        serverMenu.popupAt(row, mouse.x, mouse.y)
+                        return
+                    }
                     if (data.type === "item") sidebar.store.page = data.id
                     else if (data.type === "conversation") sidebar.store.open(data.id)
                     else if (data.type === "call") { sidebar.store.open(data.id); sidebar.store.page = "call" }

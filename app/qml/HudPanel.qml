@@ -63,6 +63,8 @@ Item {
     Text {
         visible: panel.titled
         anchors.horizontalCenter: parent.horizontalCenter
+        // (the system's stands a point to the left)
+        anchors.horizontalCenterOffset: panel.system ? -1 : 0
         y: 3
         text: panel.title
         font.family: Theme.ui; font.pixelSize: 11

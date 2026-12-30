@@ -25,7 +25,7 @@ Rectangle {
     readonly property bool inCall: !!store.activeCall && store.activeCall.channel === store.openChannel
     property bool showPeople: false
     // the echo service and a server's channel you can't write in take no files
-    readonly property bool canWrite: !!current && !current.echo
+    readonly property bool canWrite: !!current && !current.echo && !current.draft
 
     color: "white"
     readonly property string uiFont: Theme.ui
@@ -82,16 +82,17 @@ Rectangle {
                 onClicked: view.store.showProfile(view.current.recipients[0].id)
             }
             Framed {
-                visible: view.group
+                visible: view.group && !view.current.draft
                 x: 0; y: 0; width: 37; height: 37
                 source: view.current?.recipients?.[1]?.avatar || view.store.image("PictureContact46")
             }
             // one picture alone has no frame (EnhancedImageView 50 x 50)
             Framed {
-                framed: view.group
-                x: view.group ? 13 : 0; y: view.group ? 13 : 0
-                width: view.group ? 37 : 50; height: width
-                source: (view.channel ? view.current.server.icon
+                readonly property bool second: view.group && !view.current.draft
+                framed: second
+                x: second ? 13 : 0; y: second ? 13 : 0
+                width: second ? 37 : 50; height: width
+                source: view.current?.draft ? view.store.image("PictureConference46") : (view.channel ? view.current.server.icon
                          : view.current?.recipients?.[0]?.avatar) || view.store.image("PictureContact46")
             }
         }
@@ -100,7 +101,7 @@ Rectangle {
             id: star
             x: 75; y: 20
             source: view.store.image(view.store.isFavorite(view.store.openChannel) ? "StarOn" : "StarOff")
-            MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: view.store.toggleFavorite(view.store.openChannel) }
+            MouseArea { enabled: !view.current?.draft; anchors.fill: parent; anchors.margins: -4; onClicked: view.store.toggleFavorite(view.store.openChannel) }
         }
         Text {
             id: name
@@ -114,6 +115,7 @@ Rectangle {
         }
         // under the name: presence and mood; "▾ N people"; or the server
         Row {
+            id: about
             x: 75; y: 43
             spacing: 10
             Image {
@@ -123,18 +125,48 @@ Rectangle {
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                text: view.group ? (view.showPeople ? "▼ " : "▶ ") + (view.current.recipients.length + 1) + " people"
+                text: view.current?.draft ? "▼ 0 people"
+                      : view.group ? (view.showPeople ? "▼ " : "▶ ") + (view.current.recipients.length + 1) + " people"
                       : view.forum ? view.current.server.name + "      " + (view.posts === 1 ? "1 post" : view.posts + (view.store.forum?.more ? "+" : "") + " posts")
                       : view.channel ? view.current.server.name + (view.current.parent ? "  ›  #" + view.current.parent.name : "") + "   " + (view.showPeople ? "◀ Hide members" : "▶ Members")
                       : view.store.moodOf(view.current)
+                // (a long mood leaves the pinned messages their place)
+                width: Math.min(implicitWidth, plus.x - 125 - (pinned.visible ? pinned.width + 14 : 0))
+                elide: Text.ElideRight
                 font.family: view.uiFont; font.pixelSize: 11
                 color: "#6c6c6c"
                 MouseArea {
                     anchors.fill: parent
-                    enabled: view.group || view.channel && !view.forum
+                    enabled: view.group && !view.current.draft || view.channel && !view.forum
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: view.showPeople = !view.showPeople
                 }
+            }
+        }
+
+        // after it, the pinned messages, for a core that can list them
+        Text {
+            id: pinned
+            visible: view.store.hasPins(view.store.openChannel)
+            x: about.x + about.width + 14; y: 43
+            text: "Pinned messages"
+            font.family: view.uiFont; font.pixelSize: 11
+            color: pinned.lit || pins.visible ? "#3d5a80" : "#6c6c6c"
+            readonly property bool lit: pinnedArea.containsMouse
+            MouseArea {
+                id: pinnedArea
+                anchors.fill: parent; anchors.margins: -4
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: pins.open()
+            }
+            PinnedMessages {
+                id: pins
+                store: view.store
+                channel: view.store.openChannel
+                x: parent.width / 2 - 34
+                y: parent.height + 11
+                onChosen: id => chat.item?.goTo(id)
             }
         }
 
@@ -165,6 +197,7 @@ Rectangle {
         }
         Row {
             id: callPill
+            opacity: view.current?.draft ? 0.5 : 1
             visible: !view.channel || [2, 13].includes(view.current.channelKind)
             anchors.right: parent.right; anchors.rightMargin: 8
             y: 23
@@ -193,6 +226,7 @@ Rectangle {
         MouseArea {
             anchors.fill: callPill
             visible: callPill.visible
+            enabled: !view.current?.draft
             onClicked: {
                 if (view.store.activeCall && view.store.activeCall.channel === view.store.openChannel) view.store.page = "call"
                 else view.store.startCall(view.store.openChannel)
@@ -205,7 +239,7 @@ Rectangle {
             y: callPill.y
             width: pillArrow.width + 2; height: callPill.height
             visible: callPill.visible
-            enabled: !view.store.activeCall
+            enabled: !view.store.activeCall && !view.current?.draft
             onClicked: callMenu.popupAt(callPill, callPill.width - callMenu.width, callPill.height)
         }
         MacMenu {
@@ -378,6 +412,17 @@ Rectangle {
         onAccepted: { for (const url of selectedFiles) view.store.sendFile(view.sendingTo, url.toString(), ""); view.sendingTo = "" }
     }
 
+    // a picture pasted into the field, looked at before it goes
+    PictureSheet { id: pictureSheet; parent: view; store: view.store; onClosed: field.forceActiveFocus() }
+    // true when the clipboard held one (a core without clipboardPicture never has)
+    function pastePicture() {
+        if (view.store.editing || !view.store.onDiscord(view.store.openChannel) || typeof core.clipboardPicture !== "function") return false
+        const path = core.clipboardPicture()
+        if (!path) return false
+        pictureSheet.show(view.store.openChannel, path)
+        return true
+    }
+
     // a new thread's name; from a message, or on its own
     MacSheet { id: threadSheet; parent: view; store: view.store }
     function askThread(message) {
@@ -413,8 +458,7 @@ Rectangle {
         { text: "Quote", enabled: !!message,
               action: () => {
                   const said = messageMenu.selection || messageMenu.message.text || ""
-                  field.text = said.split("\n").map(line => "> " + line).join("\n") + "\n" + field.text
-                  field.cursorPosition = field.text.length
+                  mentions.write(said.split("\n").map(line => "> " + line).join("\n") + "\n" + mentions.written())
                   field.forceActiveFocus()
               } },
             "-",
@@ -423,6 +467,9 @@ Rectangle {
             { text: "Remove Message", enabled: own && real,
               action: () => view.store.deleteMessage(messageMenu.message) },
             "-",
+            { text: view.store.isPinned(message ?? {}) ? "Unpin Message" : "Pin Message", visible: view.store.canPin(view.store.openChannel),
+              enabled: real && [0, 19].includes(message.kind),
+              action: () => view.store.pin(messageMenu.message, !view.store.isPinned(messageMenu.message)) },
             { text: "Copy", shortcut: "⌘C", enabled: selection !== "" || !!message,
               action: () => core.copy(messageMenu.selection || messageMenu.message.text || "") },
             { text: "Copy Link", visible: link !== "", action: () => core.copy(messageMenu.link) },
@@ -433,7 +480,14 @@ Rectangle {
         target: view.store
         enabled: view.visible
         function onSendFileAsked() { view.chooseFiles() }
+        function onPinsAsked() { pins.open() }
         function onAddPeopleAsked() { addPeople.open() }
+        function onFindAsked(text, step) { if (chat.item) view.store.findSaid = chat.item.find(text, step) }
+        function onSelectionAsked(jump) {
+            if (!chat.item) return
+            if (jump) chat.item.showSelection()
+            else view.store.findText = chat.item.selectedText().split("\n")[0].trim()
+        }
         function onEditLastAsked() {
             const list = view.store.messages[view.store.openChannel] ?? []
             const mine = list.slice().reverse().find(m => view.store.me && m.author.id === view.store.me.id && !m.pending && m.kind === 0 && !m.localKind)
@@ -463,9 +517,7 @@ Rectangle {
     }
     function startEditing(message) {
         view.store.replying = null
-        view.store.editing = message
-        field.text = message.text
-        field.cursorPosition = field.text.length
+        view.store.editing = message        // (its text comes into the field, see changeField)
         field.forceActiveFocus()
     }
 
@@ -497,9 +549,45 @@ Rectangle {
         }
     }
     function cancelReplyOrEdit() {
-        if (view.store.editing) field.text = ""
         view.store.editing = null
         view.store.replying = null
+    }
+
+    // what is in the field belongs to one conversation, or to a message being edited. Going to
+    // another keeps it as a draft and brings that one's, so nothing is sent to the wrong people
+    property string fieldOf: ""
+    property var edited: null
+    function changeField() {
+        const channel = store.openChannel
+        if (channel === fieldOf && store.editing === edited) return
+        if (!edited && fieldOf !== "") store.keepDraft(fieldOf, mentions.written())
+        // (an edit left behind is given up)
+        const next = channel === fieldOf ? store.editing : null
+        fieldOf = channel
+        edited = next
+        store.editing = next
+        mentions.write(next ? next.text : store.takeDraft(channel))
+    }
+    Component.onCompleted: changeField()
+    Connections {
+        target: view.store
+        function onOpenChannelChanged() { view.changeField() }
+        function onEditingChanged() { view.changeField() }
+        // a message Discord didn't take: back into the field, before what was typed since
+        function onDraftReturned(channel) {
+            if (channel !== view.fieldOf || view.edited) return
+            const since = mentions.written()
+            mentions.write(view.store.takeDraft(channel) + (since.trim() !== "" ? "\n" + since : ""))
+        }
+    }
+
+    // who can be named, over the field
+    MentionList {
+        id: mentions
+        store: view.store
+        field: field
+        channel: view.store.openChannel
+        y: input.y + box.y - height - 3
     }
 
     // --- the message field
@@ -541,6 +629,15 @@ Rectangle {
                 height: parent.height - 8
                 contentHeight: field.contentHeight
                 clip: true
+                // the people named, tinted as in the chat
+                Repeater {
+                    model: mentions.tints
+                    Rectangle {
+                        required property var modelData
+                        x: modelData.x; y: modelData.y; width: modelData.width; height: modelData.height
+                        color: Qt.rgba(0, 175 / 255, 240 / 255, 0.15)
+                    }
+                }
                 TextEdit {
                     id: field
                     width: scroller.width
@@ -548,22 +645,30 @@ Rectangle {
                     font.family: view.uiFont; font.pixelSize: 13
                     color: "#1e1e1e"
                     selectByMouse: true
+                    readOnly: !!view.current?.draft
                     property double lastTyping: 0
+                    // (the menu bar's Paste asks too)
+                    function pastePicture() { return view.pastePicture() }
+                    Keys.onPressed: event => {
+                        if (event.matches(StandardKey.Paste)) event.accepted = view.pastePicture()
+                        else if (event.key === Qt.Key_Tab || event.key === Qt.Key_Down || event.key === Qt.Key_Enter) event.accepted = mentions.key(event.key)
+                    }
                     Keys.onReturnPressed: event => {
+                        if (!(event.modifiers & Qt.ShiftModifier) && mentions.key(event.key)) return
                         if (event.modifiers & Qt.ShiftModifier || !view.store.prefs.sendWithEnter) { event.accepted = false; return }
-                        const text = field.text.trim()
+                        const text = mentions.written().trim()
                         if (view.store.editing) {
                             if (text !== "" && text !== view.store.editing.text) view.store.editMessage(view.store.editing, text)
                             view.store.editing = null
-                            field.text = ""
                         } else if (text !== "") {
                             view.store.sendText(view.store.openChannel, text)
                             field.text = ""
                         }
                     }
-                    Keys.onEscapePressed: view.cancelReplyOrEdit()
+                    Keys.onEscapePressed: event => { if (!mentions.key(event.key)) view.cancelReplyOrEdit() }
                     // ↑ in an empty field changes your last message, as Skype did
                     Keys.onUpPressed: event => {
+                        if (mentions.key(event.key)) return
                         if (field.text !== "") { event.accepted = false; return }
                         const list = view.store.messages[view.store.openChannel] ?? []
                         const mine = list.slice().reverse().find(m => view.store.me && m.author.id === view.store.me.id && !m.pending && m.kind === 0 && !m.localKind)
@@ -587,6 +692,9 @@ Rectangle {
                 EmoticonPicker {
                     id: picker
                     store: view.store
+                    sets: view.store.stickersFor(view.store.openChannel)
+                    onAboutToShow: if (view.store.onDiscord(view.store.openChannel)) view.store.loadStickers()
+                    onStickerPicked: sticker => { view.store.sendSticker(view.store.openChannel, sticker); field.forceActiveFocus() }
                     x: parent.width - width + 6
                     y: -height - 8
                     onPicked: shortcut => {

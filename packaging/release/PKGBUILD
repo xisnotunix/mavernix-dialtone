@@ -2,7 +2,7 @@
 # installing, `dialtone-setup Skype_6.1.0.2295.dmg` adds the pictures and sounds.
 # Build the core first (see README); DIALTONE_CORE_BUILT may name another build of it.
 pkgname=dialtone
-pkgver=0.2
+pkgver=0.3
 pkgrel=1
 pkgdesc='Discord with the look of a 2013 Mac messenger'
 arch=(x86_64)

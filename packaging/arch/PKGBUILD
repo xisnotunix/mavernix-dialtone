@@ -2,7 +2,7 @@
 # computers: `cd packaging/arch && makepkg -f`. Build the core first (see README).
 # What setup.sh took from Skype is in it, so it is not for publishing.
 pkgname=dialtone-skype
-pkgver=0.2
+pkgver=0.3
 pkgrel=1
 pkgdesc='Discord with the look of Skype 6 for Mac (personal build)'
 arch=(x86_64)

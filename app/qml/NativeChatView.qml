@@ -1,12 +1,13 @@
 // The conversation: Skype 6's chat style (Panamericana, chat-style/css/main.css) drawn with
 // Qt Quick, with no web page. The numbers below are that stylesheet's. Only the rows in sight
 // exist, and a change touches its own row, so memory stays level however long it runs.
-// In a message: Skype's emoticons for its shortcuts and for Unicode emoji, Discord's mentions
+// In a message: Discord's formatting (markdown.js) and spoilers, Skype's emoticons for its shortcuts and for Unicode emoji, Discord's mentions
 // as names, the message answered quoted above, pictures, link previews, reactions; files as
 // Skype's file transfers. Dragging selects across messages. A right click opens the menu.
 
 import QtQuick
 import QtQuick.Controls.Basic
+import "markdown.js" as Markdown
 
 Rectangle {
     id: chat
@@ -20,6 +21,13 @@ Rectangle {
     readonly property string bodyFont: Theme.helveticaNeue
     readonly property string headFont: Theme.ui
     readonly property var place: store.serverChannels[channel] ?? null
+    // View › Make Text Bigger: 13 is the stylesheet's own size. Its other sizes go along (pt), and the
+    // heights of lines (tall): never under their own, so that a 20-point emoticon always has room
+    readonly property int textSize: store.prefs.chatTextSize ?? 13
+    function pt(size) { return Math.round(size * textSize / 13) }
+    function tall(height) { return Math.max(height, Math.round(height * textSize / 13)) }
+    // Qt sets words at the foot of their line, a browser in its middle: 3 higher in a 20-high line of 13
+    readonly property int lift: Math.round((tall(20) - textSize * 1.15) / 2)
 
     color: "white"
     clip: true
@@ -46,39 +54,103 @@ Rectangle {
         while ((m = each.exec(css)) !== null) found[m[1]] = [Number(m[2]), Number(m[3]) * 1000]
         return found
     }
+    // an emoticon made of Discord's signs, "(*)", isn't the start of slanted words
+    readonly property var signedEmoticon: new RegExp("(?:" + store.emoticonPattern.source + ")", "y")
+    function keepEmoticon(text, at) {
+        if (!store.prefs.showEmoticons || !/[(:;]/.test(text[at])) return 0
+        signedEmoticon.lastIndex = at
+        const found = signedEmoticon.exec(text)
+        return found && (/_/.test(found[0]) || (found[0][0] === "(" && /[*~|`]/.test(found[0]))) ? found[0].length : 0
+    }
     // the words as Qt's rich text; an emoticon is an empty 20x20 picture there, and the moving
     // one is laid over it. {html, pictures: [{id} or {url}] in order, copy: what each place in
-    // the shown text gives when copied (an emoticon its shortcut)}
-    function rich(raw, edited, size, line) {
-        const text = raw ?? ""
-        const pictures = [], copy = []
+    // the shown text gives when copied (an emoticon its shortcut); so copy and the shown text
+    // go letter by letter. spoilers and panels (a quote, a piece of code): {from, to} places in it}
+    // flat: one run of words, no formatting read in them
+    function rich(raw, edited, size, line, flat) {
+        const text = raw ?? "", big = size ?? textSize, high = line ?? tall(20)
+        const pictures = [], copy = [], spoilers = [], panels = [], masked = {}
         const hole = '<img src="' + projectUrl + 'app/qml/empty.png" width="20" height="20" align="bottom">'
-        let html = "", at = 0, found
+        let html = ""
         const plain = said => { html += escapeHtml(said).replace(/\n/g, "<br>"); for (let i = 0; i < said.length; i++) copy.push(said[i]) }
-        tokens.lastIndex = 0
-        while ((found = tokens.exec(text)) !== null) {
-            if (found[0] === "") { tokens.lastIndex++; continue }
-            plain(text.slice(at, found.index))
-            at = found.index + found[0].length
-            if (found[1]) {
-                html += '<a href="' + escapeHtml(found[1]) + '">'; plain(found[1]); html += '</a>'
-            } else if (found[2]) {
-                const kind = found[2], id = found[3]
-                const label = kind === "#" ? "#" + channelName(id) : kind === "@&" ? "@role" : "@" + nameOf(id)
-                const mine = store.me && id === store.me.id
-                html += '<span style="background-color:' + (mine ? "rgba(0,175,240,0.35)" : "rgba(0,175,240,0.15)") + '">'; plain(label); html += '</span>'
-            } else if (found[5]) {
-                pictures.push({ url: "https://cdn.discordapp.com/emojis/" + found[6] + (found[4] ? ".gif" : ".png") + "?size=40", moving: !!found[4] })
-                html += hole; copy.push(":" + found[5] + ":")
-            } else if (store.prefs.showEmoticons) {
-                pictures.push({ id: store.emoticonLookup[found[7]] })
-                html += hole; copy.push(found[7])
-            } else plain(found[7])
+        const words = said => {
+            let at = 0, found
+            tokens.lastIndex = 0
+            while ((found = tokens.exec(said)) !== null) {
+                if (found[0] === "") { tokens.lastIndex++; continue }
+                plain(said.slice(at, found.index))
+                at = found.index + found[0].length
+                if (found[1]) {
+                    html += '<a href="' + escapeHtml(found[1]) + '">'; plain(found[1]); html += '</a>'
+                } else if (found[2]) {
+                    const kind = found[2], id = found[3]
+                    const label = kind === "#" ? "#" + channelName(id) : kind === "@&" ? "@role" : "@" + nameOf(id)
+                    const mine = store.me && id === store.me.id
+                    html += '<span style="background-color:' + (mine ? "rgba(0,175,240,0.35)" : "rgba(0,175,240,0.15)") + '">'; plain(label); html += '</span>'
+                } else if (found[5]) {
+                    pictures.push({ url: "https://cdn.discordapp.com/emojis/" + found[6] + (found[4] ? ".gif" : ".png") + "?size=40", moving: !!found[4] })
+                    html += hole; copy.push(":" + found[5] + ":")
+                } else if (store.prefs.showEmoticons) {
+                    pictures.push({ id: store.emoticonLookup[found[7]] })
+                    html += hole; copy.push(found[7])
+                } else plain(found[7])
+            }
+            plain(said.slice(at))
         }
-        plain(text.slice(at))
-        if (edited) html += '<span style="color:#999;font-size:10px"> (edited)</span>'
-        return { pictures: pictures, copy: copy, empty: text === "" && !edited,
-                 html: '<style>a{color:#007ec4;text-decoration:none} p{white-space:pre-wrap;margin:0}</style><p style="line-height:' + (line ?? 20) + 'px">' + html + '</p>' }
+        const mono = "font-family:Menlo,monospace;font-size:" + (big - 1) + "px"
+        const wraps = { b: ["<b>", "</b>"], i: ["<i>", "</i>"], u: ["<u>", "</u>"], s: ["<s>", "</s>"] }
+        const put = nodes => {
+            for (const node of nodes) {
+                if (node.t === "text") words(node.s)
+                else if (node.t === "raw") plain(node.s)
+                else if (node.t === "code") { html += '<span style="background-color:#eceff2;' + mono + '">'; plain(node.s); html += '</span>' }
+                else if (node.t === "link") {
+                    masked[node.url] = true
+                    html += '<a href="' + escapeHtml(node.url) + '">'; put(node.nodes); html += '</a>'
+                } else if (node.t === "spoiler") {
+                    const from = copy.length
+                    put(node.nodes)
+                    spoilers.push({ from: from, to: copy.length })
+                } else { html += wraps[node.t][0]; put(node.nodes); html += wraps[node.t][1] }
+            }
+        }
+        let list = flat ? [] : Markdown.blocks(text, keepEmoticon)
+        if (!list.length) list = [{ t: "text", nodes: [{ t: "text", s: text }] }]
+        const p = (style, lineHigh) => '<p style="line-height:' + (lineHigh ?? high) + 'px;' + style + '">'
+        const heads = { h1: [big + 5, high + 6], h2: [big + 3, high + 4], h3: [big + 1, high + 1] }
+        list.forEach((block, n) => {
+            if (n > 0) copy.push("\n")
+            const from = copy.length
+            if (block.t === "code") {
+                html += p("margin:5px 8px 5px 8px;" + mono, high - 4); plain(block.text)
+            } else if (block.t === "quote") {
+                html += p("margin-left:12px"); put(block.nodes)
+            } else if (block.t === "item") {
+                html += p("margin-left:" + ((block.mark === "•" ? 12 : 18) + 14 * block.depth) + "px;text-indent:" + (block.mark === "•" ? -8 : -14) + "px")
+                plain(block.mark + " ")
+                if (block.mark === "•") copy[copy.length - 2] = block.sign
+                put(block.nodes)
+            } else if (heads[block.t]) {
+                html += p("font-weight:bold;font-size:" + heads[block.t][0] + "px", heads[block.t][1]); put(block.nodes)
+            } else if (block.t === "small") {
+                html += p("color:#7b8794;font-size:" + (big - 2) + "px", high - 3); put(block.nodes)
+            } else { html += p(""); put(block.nodes) }
+            if (block.t === "code" || block.t === "quote") panels.push({ kind: block.t, from: from, to: copy.length })
+            if (edited && n === list.length - 1)
+                html += (block.t === "code" ? '</p>' + p("") : "") + '<span style="color:#999;font-size:' + pt(10) + 'px;font-weight:normal"> (edited)</span>'
+            html += "</p>"
+        })
+        return { pictures: pictures, copy: copy, spoilers: spoilers, panels: panels, masked: masked, lead: list[0].t === "code" ? 5 : 0, empty: text === "" && !edited,
+                 html: '<style>a{color:#007ec4;text-decoration:none} p{white-space:pre-wrap;margin:0}</style>' + html }
+    }
+    // the spoilers opened with a click, "<message id>:<which>"; covered again in another conversation
+    property var revealed: ({})
+    function reveal(key) { revealed = Object.assign({}, revealed, { [key]: true }) }
+    // what a message's covered spoilers say: a link there keeps its preview to itself too
+    function veiled(message) {
+        if (!(message.text ?? "").includes("||")) return ""
+        const said = rich(message.text, false)
+        return said.spoilers.filter((s, i) => !revealed[message.id + ":" + i]).map(s => said.copy.slice(s.from, s.to).join("")).join(" ")
     }
 
     function sizeText(bytes) {
@@ -109,17 +181,20 @@ Rectangle {
     // the pictures of a message: what was attached, and links that are only a picture
     function picturesOf(message) {
         const all = (message.attachments ?? []).filter(isPicture).map(a => ({ url: a.url, link: a.url,
-            size: fit(a.width, a.height, 320, 240), moving: a.type === "image/gif" }))
+            size: fit(a.width, a.height, 320, 240), moving: a.type === "image/gif",
+            spoiler: (a.filename ?? "").startsWith("SPOILER_") }))
+        const secret = veiled(message)
         // stickers; the animated drawings Discord makes itself can't be shown, only named
         for (const s of message.stickers ?? [])
             if (s.url) all.push({ url: s.url, link: "", size: Qt.size(160, 160), moving: s.format === 4 })
         for (const e of message.embeds ?? [])
-            if ((e.kind === "image" || e.kind === "gifv") && e.image)
+            if ((e.kind === "image" || e.kind === "gifv") && e.image && !(e.url && secret.includes(e.url)))
                 all.push({ url: e.image, link: e.url ?? e.image, size: fit(e.width, e.height, 320, 240), moving: /\.gif(\?|$)/.test(e.image) })
         return all
     }
     function cardsOf(message) {
-        return (message.embeds ?? []).filter(e => (e.title || e.description || e.image) && !((e.kind === "image" || e.kind === "gifv") && e.image))
+        const secret = veiled(message)
+        return (message.embeds ?? []).filter(e => !(e.url && secret.includes(e.url)) && (e.title || e.description || e.image) && !((e.kind === "image" || e.kind === "gifv") && e.image))
     }
     function openLink(link) {
         if (!link || link === "#") return
@@ -136,6 +211,18 @@ Rectangle {
         return role ? role[1] : ""
     }
 
+    // --- the days: Skype's "Today", "23 Nov 2013" over the first message of each (reference/20, 31).
+    // They are the list's sections, not rows, so whatever counts rows counts messages
+    function dayOf(ms) { return Qt.formatDate(new Date(ms), "yyyy-MM-dd") }
+    property string today: dayOf(Date.now())
+    Timer { interval: 60000; repeat: true; running: chat.visible; triggeredOnStart: true; onTriggered: chat.today = chat.dayOf(Date.now()) }
+    function dayName(day) {
+        const at = day.split("-").map(Number), now = today.split("-").map(Number)
+        if (day === today) return "Today"
+        if (day === dayOf(new Date(now[0], now[1] - 1, now[2] - 1).getTime())) return "Yesterday"
+        return Qt.locale("en_US").toString(new Date(at[0], at[1] - 1, at[2]), "d MMM yyyy")
+    }
+
     // --- the rows: one per message, kept in step with the store without starting over
     ListModel { id: rows }
     // message id -> message; changed in place: a row reads its message again when its rev moves
@@ -147,6 +234,7 @@ Rectangle {
         const line = m => m.system || m.kind === 3 || m.localKind === "callEnded"
         const wordless = m => !(m.text || (m.attachments ?? []).some(isPicture)) && (m.attachments ?? []).length > 0
         const followed = i => i > 0 && !line(list[i]) && !line(list[i - 1]) && !wordless(list[i]) && list[i - 1].author.id === list[i].author.id
+                              && dayOf(list[i - 1].time) === dayOf(list[i].time)
                               && list[i].time - list[i - 1].time < followupMs
         // the same at the start and at the end stays; what is between is replaced
         let head = 0
@@ -156,10 +244,11 @@ Rectangle {
                && rows.get(rows.count - 1 - tail).mid === String(list[list.length - 1 - tail].id)) tail++
         if (rows.count - head - tail > 0) rows.remove(head, rows.count - head - tail)
         const fresh = []
-        for (let i = head; i < list.length - tail; i++) fresh.push({ mid: String(list[i].id), followup: followed(i), rev: 0 })
+        for (let i = head; i < list.length - tail; i++) fresh.push({ mid: String(list[i].id), followup: followed(i), day: dayOf(list[i].time), rev: 0 })
         if (fresh.length) rows.insert(head, fresh)
         for (let i = 0; i < list.length; i++) {
             if (rows.get(i).followup !== followed(i)) rows.setProperty(i, "followup", followed(i))
+            if (rows.get(i).day !== dayOf(list[i].time)) rows.setProperty(i, "day", dayOf(list[i].time))
             if (changed !== undefined && (changed === "" || String(list[i].id) === String(changed))) rows.setProperty(i, "rev", rows.get(i).rev + 1)
         }
         if (selection && (!byId[selection.from.mid] || !byId[selection.to.mid])) selection = null
@@ -177,7 +266,7 @@ Rectangle {
         const low = forward ? selection.from : selection.to, high = forward ? selection.to : selection.from
         return { first: Math.min(a, b), start: low.at, last: Math.max(a, b), end: high.at }
     }
-    function wordsOf(message) { return rich(message.system || message.text, false).copy }
+    function wordsOf(message) { return rich(message.system || message.text, false, undefined, undefined, !!message.system).copy }
     function selectedText() {
         if (!chosen) return ""
         if (chosen.first === chosen.last) return wordsOf(byId[rows.get(chosen.first).mid]).slice(chosen.start, chosen.end).join("")
@@ -202,8 +291,13 @@ Rectangle {
         else if (event.matches(StandardKey.SelectAll)) { selectAll(); event.accepted = true }
     }
 
+    // another text size: what was at the end stays there (`following`), else what was at the top
+    onTextSizeChanged: {
+        const top = view.following ? -1 : view.indexAt(10, view.contentY + 1)
+        if (top >= 0) Qt.callLater(() => view.positionViewAtIndex(top, ListView.Beginning)); else toEnd()
+    }
     function toEnd() { view.positionViewAtEnd(); Qt.callLater(view.positionViewAtEnd) }
-    onChannelChanged: { selection = null; rows.clear(); sync(); lookTyping(); view.following = true; toEnd() }
+    onChannelChanged: { selection = null; revealed = ({}); rows.clear(); sync(); lookTyping(); view.following = true; toEnd() }
 
     // the pointer over the words: links, selecting, the menu (under the rows' own buttons)
     MouseArea {
@@ -213,12 +307,18 @@ Rectangle {
         acceptedButtons: Qt.LeftButton | Qt.RightButton
         property string link: ""
         property bool dragging: false
-        cursorShape: link !== "" ? Qt.PointingHandCursor : overWords ? Qt.IBeamCursor : Qt.ArrowCursor
+        cursorShape: link !== "" || cover !== "" ? Qt.PointingHandCursor : overWords ? Qt.IBeamCursor : Qt.ArrowCursor
         property bool overWords: false
+        property string cover: ""       // the covered spoiler under the pointer
+        property bool masked: false     // the link's words aren't its address: that is told
+        ToolTip.visible: link !== "" && masked && !pressed
+        ToolTip.delay: 400
+        ToolTip.text: link
         function rowAt(x, y) { return view.itemAt(10, Math.max(0, Math.min(view.height - 1, y)) + view.contentY) }
         // the place in the text nearest to a point
         function placeAt(x, y) {
-            const row = rowAt(x, y) ?? (rows.count ? view.itemAtIndex(rows.count - 1) : null)
+            // (a day's name isn't a row: the message under it)
+            const row = rowAt(x, y) ?? rowAt(x, y + 33) ?? (rows.count ? view.itemAtIndex(rows.count - 1) : null)
             if (!row) return null
             const at = row.words.mapFromItem(pointer, x, y)
             return { mid: row.mid, at: at.y < 0 ? 0 : at.y > row.words.height ? row.words.length : row.words.positionAt(at.x, at.y), row: row }
@@ -227,7 +327,10 @@ Rectangle {
             const row = rowAt(x, y)
             const at = row ? row.words.mapFromItem(pointer, x, y) : null
             overWords = !!at && row.words.visible && at.x >= 0 && at.y >= 0 && at.x < row.words.width && at.y < row.words.height
-            link = overWords ? row.words.linkAt(at.x, at.y) : ""
+            const covered = overWords ? row.words.coverAt(at.x, at.y) : -1
+            cover = covered >= 0 ? row.mid + ":" + covered : ""
+            link = overWords && covered < 0 ? row.words.linkAt(at.x, at.y) : ""
+            masked = link !== "" && !!row.words.said.masked[link]
         }
         onPressed: mouse => {
             chat.forceActiveFocus()
@@ -250,7 +353,11 @@ Rectangle {
             if (mouse.buttons & Qt.LeftButton) drag(mouse.x, mouse.y)
             else look(mouse.x, mouse.y)
         }
-        onReleased: mouse => { if (mouse.button === Qt.LeftButton && !dragging && link !== "") chat.openLink(link) }
+        onReleased: mouse => {
+            if (mouse.button !== Qt.LeftButton || dragging) return
+            if (cover !== "") { chat.reveal(cover); cover = "" }
+            else if (link !== "") chat.openLink(link)
+        }
         // a double click takes the word
         onDoubleClicked: mouse => {
             const place = placeAt(mouse.x, mouse.y)
@@ -277,7 +384,7 @@ Rectangle {
 
     // small parts the rows are made of
     component Head: Text {
-        font.family: chat.headFont; font.pixelSize: 11
+        font.family: chat.headFont; font.pixelSize: chat.pt(11)
         color: "#4d000000"
     }
     component Dots: Row {
@@ -295,13 +402,14 @@ Rectangle {
     // words with their emoticons moving over them
     component Words: TextEdit {
         id: words
-        property var said: ({ html: "", pictures: [] })
+        property var said: ({ html: "", pictures: [], spoilers: [], panels: [], masked: {} })
+        property string key: ""     // whose spoilers these are
         enabled: false      // the pointer is handled for the whole chat at once
         readOnly: true
         wrapMode: TextEdit.Wrap
         textFormat: TextEdit.RichText
         text: said.html
-        font.family: chat.bodyFont; font.pixelSize: 13
+        font.family: chat.bodyFont; font.pixelSize: chat.textSize
         color: "#1e1e1e"
         selectionColor: "#b5d5ff"; selectedTextColor: "#1e1e1e"
         persistentSelection: true
@@ -310,12 +418,73 @@ Rectangle {
             width; contentHeight; text
             if (!said.pictures.length) return []
             const plain = getText(0, length), found = []
+            const up = Math.max(0, Math.round((chat.textSize - 13) * 0.45))     // to the middle of larger letters
             for (let i = 0; i < plain.length; i++)
-                if (plain.charCodeAt(i) === 0xfffc) { const at = positionToRectangle(i); found.push(Qt.point(at.x, at.y + at.height - 18)) }
+                if (plain.charCodeAt(i) === 0xfffc) { const at = positionToRectangle(i); found.push(Qt.point(at.x, at.y + at.height - 18 - up)) }
             return found
         }
         // a line with emoticons is a point higher here than in a browser
         readonly property int extra: new Set(holes.map(p => Math.round(p.y))).size
+        // the lines' rectangles between two places: [{x, y, width, height}]
+        function linesOf(from, to) {
+            const found = []
+            for (let i = from; i < to; i++) {
+                const a = positionToRectangle(i), b = positionToRectangle(i + 1)
+                const right = Math.abs(b.y - a.y) < 2 ? b.x : a.x + (getText(i, i + 1) === " " ? 0 : font.pixelSize)
+                // (an emoticon is drawn 2 below its line, and its letter's rectangle is another height)
+                const foot = a.y + a.height + (getText(i, i + 1) === "\ufffc" ? 3 : 0)
+                const last = found[found.length - 1]
+                if (last && a.x >= last.x && a.y < last.foot - 4) {
+                    last.width = Math.max(last.width, right - last.x)
+                    last.y = Math.min(last.y, a.y); last.foot = Math.max(last.foot, foot); last.height = last.foot - last.y
+                } else found.push({ x: a.x, y: a.y, foot: foot, width: Math.max(4, right - a.x), height: foot - a.y })
+            }
+            return found
+        }
+        // each spoiler's lines, and whether it is still covered
+        readonly property var spoilers: {
+            width; contentHeight; text
+            const all = []
+            said.spoilers.forEach((s, i) => {
+                for (const l of linesOf(s.from, Math.min(length, s.to))) all.push({ which: i, box: l, covered: !chat.revealed[key + ":" + i] })
+            })
+            return all
+        }
+        function coverAt(x, y) {
+            const hit = spoilers.find(s => s.covered && x >= s.box.x - 1 && x <= s.box.x + s.box.width + 1 && y >= s.box.y && y <= s.box.y + s.box.height)
+            return hit ? hit.which : -1
+        }
+        Repeater {
+            model: words.spoilers
+            Rectangle {
+                required property var modelData
+                objectName: "spoiler"
+                z: modelData.covered ? 2 : -1
+                x: modelData.box.x - 1; y: modelData.box.y + 1
+                width: modelData.box.width + 2; height: modelData.box.height - 1
+                radius: modelData.covered ? 3 : 0
+                color: modelData.covered ? "#8a97a5" : "#e6e9ec"
+            }
+        }
+        // a quote's bar at the left; the sheet a piece of code is on
+        Repeater {
+            model: words.said.panels
+            Rectangle {
+                required property var modelData
+                readonly property bool code: modelData.kind === "code"
+                readonly property var ends: {
+                    words.width; words.contentHeight; words.text
+                    const a = words.positionToRectangle(modelData.from), b = words.positionToRectangle(Math.min(words.length, modelData.to))
+                    return [a.y, b.y + b.height]
+                }
+                z: -1
+                x: 0; width: code ? words.width : 3
+                y: ends[0] - (code ? 4 : -2); height: ends[1] - ends[0] + (code ? 8 : -2)
+                radius: code ? 4 : 0
+                color: code ? "#f6f8fa" : "#c9d6e6"
+                border.width: code ? 1 : 0; border.color: "#dde3ea"
+            }
+        }
         Repeater {
             model: words.said.pictures.length
             Emoticon {
@@ -404,6 +573,18 @@ Rectangle {
         onHeightChanged: if (following) Qt.callLater(positionViewAtEnd)
         ScrollBar.vertical: ScrollBar { id: bar }
 
+        section.property: "day"
+        section.delegate: Item {
+            id: dayPart
+            required property string section
+            objectName: "day"
+            width: view.width; height: 33
+            // no line at the very top, as the first item of Skype's page has none
+            Rectangle { visible: rows.count > 0 && dayPart.section !== rows.get(0).day; width: parent.width; height: 1; color: "#ececec" }
+            Head { x: 23; y: 10; text: chat.dayName(dayPart.section); color: "#80000000" }
+            Rectangle { y: 32; width: parent.width; height: 1; color: "#ececec" }
+        }
+
         // "… is typing": its place is always kept, as in Skype
         footer: Item {
             width: view.width; height: 58
@@ -417,7 +598,7 @@ Rectangle {
                 x: 30; y: 20; width: 16; height: 16
                 source: parent.shown ? projectUrl + "chat-style/gfx/typing-16x16-white.gif" : ""
             }
-            Head { visible: parent.shown; x: 76; y: 20; font.bold: true; font.pixelSize: 12; text: chat.typist + " is typing…"; textFormat: Text.PlainText }
+            Head { visible: parent.shown; x: 76; y: 20; font.bold: true; font.pixelSize: chat.pt(12); text: chat.typist + " is typing…"; textFormat: Text.PlainText }
         }
         readonly property bool endsOwn: {
             const last = rows.count ? chat.byId[rows.get(rows.count - 1).mid] : null
@@ -443,26 +624,35 @@ Rectangle {
             readonly property bool named: !!chat.store.me && !own && talk
                 && ((message.mentions ?? []).includes(chat.store.me.id) || !!message.mention_everyone)
             readonly property string clock: message.time ? Qt.formatTime(new Date(message.time), "HH:mm") : ""
-            readonly property int line: index > 0 && !followup ? 1 : 0
+            // (the day's name brings its own line)
+            readonly property bool opensDay: ListView.previousSection !== ListView.section
+            readonly property int line: opensDay || followup ? 0 : 1
             readonly property string person: message.author_nick || message.author.name || ""
             property alias words: body
             width: view.width
-            height: call ? line + 41 : alert ? line + 59 : (talk ? talkPart.height : 0) + (files.length ? filePart.height : 0)
+            // what larger text adds to a line of the message, and to the line of the names and clocks
+            readonly property int moreText: chat.tall(20) - 20
+            readonly property int moreHead: chat.tall(13) - 13
+            height: call ? line + 41 + moreText : alert ? line + 59 + moreText + moreHead : (talk ? talkPart.height : 0) + (files.length ? filePart.height : 0)
 
             // --- a call's start or end; Discord's own lines (joins, pins, renames): Skype's grey alert
             Rectangle { visible: (row.call || row.alert) && row.line === 1; width: parent.width; height: 1; color: "#ececec" }
-            Face { visible: row.call; x: 23; y: row.line + 5; person: row.message.author }
+            Image {
+                visible: row.call
+                x: 23; y: row.line + 5; width: 32; height: 32
+                source: !row.call ? "" : chat.store.image(row.message.localKind === "callEnded" ? "MessageCallEnded" : row.own ? "MessageCallOutgoing" : "MessageCallIncoming")
+            }
             Text {
                 visible: row.call
                 x: 76; y: row.line + 11
-                height: 20; verticalAlignment: Text.AlignVCenter
+                height: chat.tall(20); verticalAlignment: Text.AlignVCenter
                 textFormat: Text.StyledText
                 text: row.message.localKind === "callEnded"
-                    ? "<b>Call ended</b> <font color='#787878'>&nbsp; " + chat.duration(row.message.seconds ?? 0) + "</font>" : "<b>Call started</b>"
-                font.family: chat.bodyFont; font.pixelSize: 13
+                    ? "<b>Call ended</b> <font color='#666666'>&nbsp;" + chat.duration(row.message.seconds ?? 0) + "</font>" : "<b>Call started</b>"
+                font.family: chat.bodyFont; font.pixelSize: chat.textSize
                 color: "#1e1e1e"
             }
-            Head { visible: row.call; anchors.right: parent.right; anchors.rightMargin: 23; y: row.line + 15; text: row.clock }
+            Head { visible: row.call; anchors.right: parent.right; anchors.rightMargin: 23; y: row.line + 15 + Math.round((row.moreText - row.moreHead) / 2); text: row.clock }
             Head { visible: row.alert; anchors.horizontalCenter: parent.horizontalCenter; y: row.line + 12; text: row.clock }
 
             // --- the message
@@ -480,12 +670,12 @@ Rectangle {
                     x: 76; y: row.line + 11
                     text: row.person
                     textFormat: Text.PlainText
-                    font.family: chat.headFont; font.pixelSize: 12; font.bold: true
+                    font.family: chat.headFont; font.pixelSize: chat.pt(12); font.bold: true
                     color: chat.roleColor(row.message) || "#4d000000"
                 }
                 Head {
                     anchors.right: parent.right; anchors.rightMargin: 23
-                    y: row.line + (row.followup ? 7 : 12 + 20)
+                    y: content.y + 3 + Math.round((row.moreText - row.moreHead) / 2)
                     text: row.message.pending ? "Sending…" : row.clock
                 }
                 // a message naming you stands out, as Skype marked its highlights
@@ -493,34 +683,36 @@ Rectangle {
 
                 Column {
                     id: content
-                    x: 76; y: row.line + (row.followup ? 0 : 25) + 4
+                    x: 76; y: row.line + (row.followup ? 0 : 25 + row.moreHead) + 4
                     width: parent.width - 76 - 23 - 127
                     // the message answered, quoted above (Discord's reply)
                     Loader {
                         active: !!row.message.reply_to
                         visible: active
                         width: parent.width
-                        height: active && item ? item.height : 0
+                        height: active && item ? item.implicitHeight : 0
                         sourceComponent: Item {
                             readonly property var answered: { row.rev; return chat.byId[row.message.reply_to] ?? null }
                             readonly property string said: answered ? (answered.text || ((answered.attachments ?? []).length ? "a file" : "")) : "an earlier message"
-                            height: Math.max(20, quoted.height - quoted.extra) + 4
+                            readonly property string brief: chat.store.wordsOf(said)
+                            // (implicit: a Loader with a height of its own sets the item's, and that ends a binding)
+                            implicitHeight: Math.max(chat.tall(20), quoted.height - quoted.extra) + 4
                             Rectangle { width: 2; height: parent.height - 4; color: "#b9cde4" }
                             Text {
                                 id: quotedName
-                                x: 9; y: 1; height: 20; verticalAlignment: Text.AlignVCenter
+                                x: 9; y: 1; height: chat.tall(20); verticalAlignment: Text.AlignVCenter
                                 text: parent.answered ? parent.answered.author.name : ""
                                 textFormat: Text.PlainText
-                                font.family: chat.bodyFont; font.pixelSize: 11; font.bold: true
+                                font.family: chat.bodyFont; font.pixelSize: chat.pt(11); font.bold: true
                                 color: "#7b8794"
                             }
                             Words {
                                 id: quoted
-                                y: -3
+                                y: -chat.lift
                                 x: quotedName.x + quotedName.width + (quotedName.text !== "" ? 3 : 0)
                                 width: parent.width - x
-                                font.pixelSize: 11; color: "#7b8794"
-                                said: chat.rich(parent.said.length > 140 ? parent.said.slice(0, 140) + "…" : parent.said)
+                                font.pixelSize: chat.pt(11); color: "#7b8794"
+                                said: chat.rich(parent.brief.length > 140 ? parent.brief.slice(0, 140) + "…" : parent.brief, false, chat.pt(11), chat.tall(20), true)
                             }
                             // a click goes to it
                             MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: chat.goTo(row.message.reply_to) }
@@ -529,14 +721,15 @@ Rectangle {
                     Item {
                         visible: row.talk && !body.said.empty
                         width: parent.width
-                        height: body.height - body.extra
+                        height: body.height - body.extra + body.y + chat.lift
                         Words {
-                            // Qt sets words at the foot of a 20-high line, a browser in its middle: 3 higher here
+                            // (code that comes first stays clear of the name)
                             id: body
-                            y: -3
+                            y: -chat.lift + (said.lead ?? 0)
                             width: parent.width
                             visible: row.talk
                             said: chat.rich(row.message.text, row.message.edited)
+                            key: row.mid
                             readonly property var part: {
                                 const c = chat.chosen
                                 if (!c || row.index < c.first || row.index > c.last) return null
@@ -555,16 +748,26 @@ Rectangle {
                             readonly property size drawn: picture?.size ?? chat.fit(view1.natural.width, view1.natural.height, 320, 240) ?? Qt.size(120, 90)
                             width: drawn.width; height: drawn.height + 6
                             Picture { id: view1; width: parent.drawn.width; height: parent.drawn.height; url: shown.picture?.url ?? ""; moving: shown.picture?.moving ?? false }
-                            MouseArea { anchors.fill: view1; cursorShape: Qt.PointingHandCursor; onClicked: chat.openLink(shown.picture.link) }
+                            MouseArea { anchors.fill: view1; cursorShape: Qt.PointingHandCursor; enabled: !veil.visible; onClicked: chat.openLink(shown.picture.link) }
+                            // sent as a spoiler: covered until clicked
+                            Rectangle {
+                                id: veil
+                                readonly property string key: row.mid + ":picture" + shown.index
+                                visible: !!shown.picture?.spoiler && !chat.revealed[key]
+                                anchors.fill: view1
+                                color: "#8a97a5"; radius: 3
+                                Text { anchors.centerIn: parent; text: "Spoiler"; font.family: chat.headFont; font.pixelSize: 12; font.bold: true; color: "white" }
+                                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: chat.reveal(veil.key) }
+                            }
                         }
                     }
                     Repeater {
                         model: (row.message.stickers ?? []).filter(s => !s.url)
                         Text {
                             required property var modelData
-                            height: 20; verticalAlignment: Text.AlignVCenter
+                            height: chat.tall(20); verticalAlignment: Text.AlignVCenter
                             text: "[Sticker: " + modelData.name + "]"; textFormat: Text.PlainText
-                            font.family: chat.bodyFont; font.pixelSize: 13; color: "#7b8794"
+                            font.family: chat.bodyFont; font.pixelSize: chat.textSize; color: "#7b8794"
                         }
                     }
                     // link previews (Discord's embeds): a coloured edge, the site, the title as a link,
@@ -586,23 +789,24 @@ Rectangle {
                                     visible: text !== ""
                                     text: card.embed.provider ?? card.embed.author ?? ""
                                     width: parent.width; elide: Text.ElideRight; textFormat: Text.PlainText
-                                    height: 15; verticalAlignment: Text.AlignVCenter
-                                    font.family: chat.bodyFont; font.pixelSize: 11; color: "#7b8794"
+                                    height: chat.tall(15); verticalAlignment: Text.AlignVCenter
+                                    font.family: chat.bodyFont; font.pixelSize: chat.pt(11); color: "#7b8794"
                                 }
                                 Text {
                                     visible: text !== ""
                                     text: card.embed.title ?? ""
                                     width: parent.width; wrapMode: Text.Wrap; textFormat: Text.PlainText
                                     topPadding: 3; bottomPadding: 3
-                                    font.family: chat.bodyFont; font.pixelSize: 11; font.bold: true; color: "#007ec4"
+                                    font.family: chat.bodyFont; font.pixelSize: chat.pt(11); font.bold: true; color: "#007ec4"
                                     MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: chat.openLink(card.embed.url ?? "") }
                                 }
                                 Words {
                                     visible: !!card.embed.description
                                     height: visible ? implicitHeight : 0
                                     width: parent.width
-                                    font.pixelSize: 11; color: "#444"
-                                    said: chat.rich(card.embed.description, false, 11, 15)
+                                    font.pixelSize: chat.pt(11); color: "#444"
+                                    said: chat.rich(card.embed.description, false, chat.pt(11), chat.tall(15))
+                                    key: row.mid + "/" + card.index
                                 }
                                 Item {
                                     visible: !!card.embed.image
@@ -626,12 +830,12 @@ Rectangle {
                         id: threadLink
                         readonly property var place: chat.store.serverChannels[row.mid]
                         visible: !!place?.parent
-                        height: visible ? 20 : 0
+                        height: visible ? chat.tall(20) : 0
                         verticalAlignment: Text.AlignVCenter
                         width: Math.min(implicitWidth, parent.width); elide: Text.ElideRight
                         text: visible ? place.channel.name + "  ·  " + (place.channel.count === 1 ? "1 message" : (place.channel.count ?? 0) + " messages") + "  ›" : ""
                         textFormat: Text.PlainText
-                        font.family: chat.headFont; font.pixelSize: 11; color: "#007ec4"
+                        font.family: chat.headFont; font.pixelSize: chat.pt(11); color: "#007ec4"
                         MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: chat.store.open(row.mid) }
                     }
                     // the reactions; a click puts yours or takes it back
@@ -674,12 +878,12 @@ Rectangle {
             // --- an alert's words, in the middle
             Text {
                 visible: row.alert
-                y: row.line + 29; height: 20
+                y: row.line + 29 + row.moreHead; height: chat.tall(20)
                 x: 23; width: parent.width - 46
                 horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
                 text: row.message.system ?? ""; textFormat: Text.PlainText
-                font.family: chat.bodyFont; font.pixelSize: 13; font.bold: true
+                font.family: chat.bodyFont; font.pixelSize: chat.textSize; font.bold: true
                 color: "#4d000000"
             }
 
@@ -689,22 +893,22 @@ Rectangle {
                 visible: row.files.length > 0
                 y: row.talk ? talkPart.height : 0
                 width: parent.width
-                readonly property int line: row.talk || row.index > 0 ? 1 : 0
-                height: line + 12 + 13 + 11 + 1 + 10 + list.height + 7
+                readonly property int line: row.talk || !row.opensDay ? 1 : 0
+                height: line + 12 + 13 + row.moreHead + 11 + 1 + 10 + list.height + 7
                 color: row.own ? "#f4f4f4" : "white"
                 Rectangle { visible: parent.line === 1; width: parent.width; height: 1; color: "#ececec" }
                 Face { x: 22; y: parent.line + 13; person: row.message.author }
                 Text {
                     x: 76; y: parent.line + 11
                     text: row.person; textFormat: Text.PlainText
-                    font.family: chat.headFont; font.pixelSize: 12; font.bold: true
+                    font.family: chat.headFont; font.pixelSize: chat.pt(12); font.bold: true
                     color: "#4d000000"
                 }
                 Head { anchors.right: parent.right; anchors.rightMargin: 23; y: parent.line + 12; text: row.clock }
-                Dots { x: 76; y: parent.line + 36; width: parent.width - 99 }
+                Dots { x: 76; y: parent.line + 36 + row.moreHead; width: parent.width - 99 }
                 Column {
                     id: list
-                    y: parent.line + 47
+                    y: parent.line + 47 + row.moreHead
                     x: 76; width: parent.width - 99
                     Repeater {
                         model: row.files.length
@@ -714,14 +918,15 @@ Rectangle {
                             readonly property var item: row.files[index] ?? ({})
                             readonly property real progress: chat.store.uploads[row.message.nonce] ?? -1
                             readonly property bool sending: !!row.message.pending
-                            width: parent.width; height: sending ? 60 : 50
+                            readonly property int more: chat.tall(16) - 16     // what larger text adds to the name's line
+                            width: parent.width; height: (sending ? 60 : 50) + more + row.moreHead
                             Dots { visible: file.index > 0; x: 45; width: parent.width - 45 }
                             Image { x: 0; y: 9; width: 32; height: 32; source: chat.fileIcon(file.item) }
                             Text {
-                                x: 45; y: 7; width: parent.width - 45; height: 16
+                                x: 45; y: 7; width: parent.width - 45; height: chat.tall(16)
                                 verticalAlignment: Text.AlignVCenter; elide: Text.ElideRight; textFormat: Text.PlainText
                                 text: file.item.filename ?? ""
-                                font.family: chat.headFont; font.pixelSize: 13
+                                font.family: chat.headFont; font.pixelSize: chat.textSize
                                 color: file.item.url ? "#007ec4" : "black"
                                 MouseArea {
                                     width: parent.contentWidth; height: parent.height; enabled: !!file.item.url
@@ -730,7 +935,7 @@ Rectangle {
                             }
                             Rectangle {
                                 visible: file.sending
-                                x: 45; y: 27; width: parent.width - 101; height: 8; radius: 4
+                                x: 45; y: 27 + file.more; width: parent.width - 101; height: 8; radius: 4
                                 border.color: "#bfbfbf"
                                 gradient: Gradient { GradientStop { position: 0; color: "#dbdbdb" } GradientStop { position: .2; color: "#e8e8e8" } GradientStop { position: 1; color: "#f0f0f0" } }
                                 Rectangle {
@@ -740,7 +945,7 @@ Rectangle {
                                     gradient: Gradient { GradientStop { position: 0; color: "#74d1f3" } GradientStop { position: .5; color: "#61ccf3" } GradientStop { position: .6; color: "#2cbbf0" } GradientStop { position: 1; color: "#12b4f0" } }
                                 }
                             }
-                            Head { x: 45; y: file.sending ? 39 : 23; text: file.sending ? (file.progress >= 0 ? Math.round(file.progress * 100) + "%" : "Sending…") : chat.sizeText(file.item.size) }
+                            Head { x: 45; y: (file.sending ? 39 : 23) + file.more; text: file.sending ? (file.progress >= 0 ? Math.round(file.progress * 100) + "%" : "Sending…") : chat.sizeText(file.item.size) }
                         }
                     }
                 }
@@ -755,6 +960,46 @@ Rectangle {
         if (at < 0) return
         view.following = false
         view.positionViewAtIndex(at, ListView.Center)
+    }
+
+    // Edit › Find: the next place (step 1) or the one before (-1) that has these words, from the selection or
+    // else from the first message in sight, and round again; it is selected and brought into sight.
+    // Says what there is to say, "" when found. What a spoiler covers isn't told.
+    function find(text, step) {
+        const wanted = text.toLowerCase()
+        const hits = []
+        for (let i = 0; i < rows.count; i++) {
+            const m = byId[rows.get(i).mid]
+            if (!m.system && (m.kind === 3 || m.localKind === "callEnded")) continue
+            const said = rich(m.system || m.text, false, undefined, undefined, !!m.system)
+            // (one sign a place, so that places in it are places in the row; an emoticon by its shortcut can't be found)
+            const signs = said.copy.map(c => c.length === 1 && c.toLowerCase().length === 1 ? c.toLowerCase() : "\u0000")
+            said.spoilers.forEach((s, n) => { if (!revealed[m.id + ":" + n]) signs.fill("\u0000", s.from, s.to) })
+            const all = signs.join("")
+            for (let at = all.indexOf(wanted); at >= 0; at = all.indexOf(wanted, at + wanted.length)) hits.push({ row: i, at: at })
+        }
+        if (!hits.length) return "Not found"
+        const from = chosen ? { row: chosen.first, at: chosen.start } : { row: Math.max(0, view.indexAt(10, view.contentY + 1)), at: step > 0 ? -1 : 0 }
+        const after = h => h.row > from.row || h.row === from.row && h.at > from.at
+        const before = h => h.row < from.row || h.row === from.row && h.at < from.at
+        const hit = step > 0 ? hits.find(after) ?? hits[0] : hits.filter(before).pop() ?? hits[hits.length - 1]
+        const mid = rows.get(hit.row).mid
+        selection = { from: { mid: mid, at: hit.at }, to: { mid: mid, at: hit.at + wanted.length } }
+        showSelection()
+        return ""
+    }
+    // Edit › Jump to Selection: its first line to the middle, unless it is in sight
+    function showSelection() {
+        if (!chosen) return
+        const at = chosen.start, index = chosen.first
+        view.following = false
+        if (!view.itemAtIndex(index)) { view.positionViewAtIndex(index, ListView.Center); view.forceLayout() }
+        const row = view.itemAtIndex(index)
+        if (!row || !row.words.visible) return
+        const place = row.words.positionToRectangle(Math.min(row.words.length, at))
+        const y = row.words.mapToItem(view.contentItem, 0, place.y).y
+        if (y >= view.contentY && y + place.height <= view.contentY + view.height) return
+        view.contentY = Math.max(view.originY, Math.min(view.originY + Math.max(0, view.contentHeight - view.height), y - view.height / 2))
     }
 
     // who is typing here, until its time is up (or a message comes)
@@ -777,13 +1022,16 @@ Rectangle {
         function onHistoryLoaded(channel, older) {
             if (channel !== chat.channel) return
             // an older page comes in above: what was at the top stays where it was
+            // (at the very top there is a day's name, not a row)
             let top = older ? view.indexAt(10, view.contentY + 1) : -1
+            if (older && top < 0) top = view.indexAt(10, view.contentY + 34)
             const item = top >= 0 ? view.itemAtIndex(top) : null
             const kept = item && !view.following ? { mid: item.mid, by: view.contentY - item.y } : null
             chat.sync()
             if (kept) {
-                view.positionViewAtIndex(chat.rowOf(kept.mid), ListView.Beginning)
-                view.contentY += kept.by
+                const at = chat.rowOf(kept.mid)
+                view.positionViewAtIndex(at, ListView.Beginning)
+                view.contentY = (view.itemAtIndex(at)?.y ?? view.contentY) + kept.by
             }
             if (!older) { view.following = true; chat.toEnd() }
         }

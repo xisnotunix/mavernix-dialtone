@@ -2,6 +2,7 @@
 //   qmltestrunner -input app/tests/tst_people.qml        (QT_QPA_PLATFORM=offscreen QML_XHR_ALLOW_FILE_READ=1)
 import QtQuick
 import QtTest
+import QtMultimedia
 import "../qml"
 
 Item {
@@ -70,6 +71,7 @@ Item {
             root.store = made.createObject(root)
             verify(root.store)
             store.prefs.contactLists = "[]"; store.prefs.eventSettings = "{}"
+            store.prefs.soundCalls = true; store.prefs.soundMessages = true; store.prefs.ringback = true
             store.lists = []; store.eventChanges = ({})
             core.event({ event: "ready", user: me, servers: [], conversations: [
                 { id: "101", kind: "direct", recipients: [ann], last_time: 1 },
@@ -170,13 +172,167 @@ Item {
         }
         function test_remote_hangup() {
             store.changeEvent("remoteHangUp", { speak: true })
-            core.event(call("101", []))
-            compare(store.ringing, "Outgoing Call")
+            core.event(ringingCall("101"))
+            tryCompare(store, "ringing", "Outgoing Call")
             core.event(call("101", ["11"]))
             compare(store.ringing, "")
             core.event(call("101", []))
             compare(root.spoken.join(), "Ann has hung up.")
             compare(store.ringing, "")
+        }
+        // someone leaves a group call that goes on
+        function test_group_leave() {
+            store.changeEvent("remoteHangUp", { speak: true })
+            const sound = store.parts[0]
+            sound.source = ""
+            core.event(call("102", ["11", "12", "13"]))
+            compare(root.spoken.length, 0)
+            core.event(call("102", ["11", "13"]))
+            compare(root.spoken.join(), "Ben has hung up.")
+            verify(sound.source.toString().endsWith("Remote%20Hangup.ogg") || sound.source.toString().endsWith("Remote Hangup.ogg"), sound.source)
+            core.event(call("102", ["11", "13"]))          // nothing changed
+            core.event(call("102", ["11", "12", "13"]))    // back again
+            compare(root.spoken.length, 1)
+            const lost = call("102", [], "Failed")         // the connection lost: nobody hung up
+            lost.active.participants = []; lost.active.error = "lost"
+            core.event(lost)
+            compare(root.spoken.length, 1)
+            // a server's voice channel, down to the last one there
+            const channel = others => { const c = call("601", others); c.active.guild = "500"; return c }
+            core.event(channel(["12"]))                    // another call, not people leaving
+            compare(root.spoken.length, 1)
+            core.event(channel([]))
+            compare(root.spoken.length, 2)
+        }
+        function ringingCall(channel) { const c = call(channel, [], "Waiting"); c.active.ringing = true; return c }
+        // the sound something plays, "" for none
+        function heard(what) {
+            const sound = store.parts[0]
+            sound.stop(); sound.source = ""
+            what()
+            return decodeURIComponent(sound.source.toString()).split("/").pop().replace(".ogg", "")
+        }
+        // Skype's dialling tones while it connects; the ring only while Discord rings them
+        function test_ringback() {
+            compare(heard(() => core.event(call("101", [], "Connecting"))), "Touch Tone Dial Up")
+            compare(store.ringing, "")
+            core.event(ringingCall("101"))
+            compare(store.ringing, "")                      // the tones first
+            tryCompare(store, "ringing", "Outgoing Call", 2500)
+            core.event(call("101", [], "Waiting"))          // nobody took it, Discord stopped ringing
+            compare(store.ringing, "")
+            core.event({ event: "call", incoming: null, active: null })
+            // hung up before the ring's turn came
+            core.event(ringingCall("101"))
+            core.event({ event: "call", incoming: null, active: null })
+            wait(1600)
+            compare(store.ringing, "")
+            // answering someone's call: neither, though the list of people comes later
+            core.event({ event: "call", incoming: "101", active: null })
+            compare(store.ringing, "Incoming Call")
+            compare(heard(() => core.event(call("101", [], "Connecting"))), "")
+            compare(store.ringing, "")
+        }
+        function test_call_waiting() {
+            core.event(call("101", ["11"]))
+            const second = call("101", ["11"]); second.incoming = "102"
+            core.event(second)
+            compare(store.ringing, "Call Waiting")
+            compare(store.ring.loops, MediaPlayer.Infinite)
+            core.event(call("101", ["11"]))
+            compare(store.ringing, "")
+        }
+        function test_requests() {
+            const people = who => ({ event: "people", conversations: store.conversations, requests: who.map(u => ({ user: u, incoming: true })) })
+            store.requests = []; store.requestsKnown = false
+            compare(heard(() => core.event(people([cat]))), "")                 // there before signing in
+            compare(heard(() => core.event(people([cat, ben]))), "Authorisation Request Received")
+            compare(heard(() => core.event(people([ben]))), "")
+            compare(heard(() => core.event(people([cat]))), "Authorisation Request Received")
+            core.event(people([]))
+        }
+        function test_first_message() {
+            let n = 0
+            const from = (channel, extra) => core.event({ event: "message", message: Object.assign({ id: "f" + channel + (n++), channel: channel, author: ann, text: "x", time: Date.now(), attachments: [] }, extra ?? {}) })
+            store.rung = ({})
+            store.open("101")
+            compare(heard(() => from("101")), "First Message Received")
+            compare(heard(() => from("101")), "Message Received")
+            compare(heard(() => from("699", { mentions: ["1"] })), "First Message Received")
+            compare(heard(() => from("699", { mentions: ["1"] })), "Message Received")
+        }
+        function test_sounds_off() {
+            compare(heard(() => core.event({ event: "call_failed", message: "" })), "Call Error 1")
+            compare(heard(() => core.event({ event: "action_failed", message: "" })), "Call Error 1")
+            compare(heard(() => core.event({ event: "joined", ok: true })), "")
+            compare(heard(() => core.event({ event: "send_result", channel: "101", nonce: "z", ok: false })), "")
+            store.prefs.soundCalls = false; store.prefs.soundMessages = false
+            compare(heard(() => core.event({ event: "call_failed", message: "" })), "")
+            compare(heard(() => core.event({ event: "action_failed", message: "" })), "")
+            store.prefs.soundCalls = true; store.prefs.soundMessages = true
+            compare(store.goodbye(), "Logout")
+            store.changeEvent("signOut", { play: false })
+            compare(store.goodbye(), "")
+            store.eventChanges = ({})
+        }
+        function test_phone_hold() {
+            const turn = state => heard(() => { phone.btCall = { state: state, number: "123456789", name: "Mum" } })
+            turn("active")
+            compare(turn("held"), "Hold Call")
+            compare(turn("active"), "Resume Call")
+            compare(turn("active"), "")
+            turn("")
+        }
+        // Do Not Disturb: nothing about calls and messages from others; what you do yourself still sounds
+        function test_do_not_disturb() {
+            let n = 0
+            const from = () => core.event({ event: "message", message: { id: "dnd" + (n++), channel: "101", author: ann, text: "x", time: Date.now(), attachments: [] } })
+            store.page = "home"
+            store.changeEvent("firstMessage", { speak: true }); store.changeEvent("message", { speak: true })
+            core.event({ event: "own_presence", status: "dnd", mood: "" })
+            const unread = store.unread["101"] ?? 0
+            compare(heard(from), "")
+            compare(root.spoken.length, 0)
+            compare(store.unread["101"], unread + 1)          // still counted
+            core.event({ event: "call", incoming: "101", active: null })
+            compare(store.ringing, "")
+            compare(store.incomingChannel, "101")             // Answer in the Call menu still works
+            compare(heard(() => store.happened("messageSent")), "Message Sent")
+            // out of it while it still rings
+            core.event({ event: "own_presence", status: "online", mood: "" })
+            compare(store.ringing, "Incoming Call")
+            core.event({ event: "own_presence", status: "dnd", mood: "" })
+            compare(store.ringing, "")
+            core.event({ event: "own_presence", status: "online", mood: "" })
+            core.event({ event: "call", incoming: null, active: null })
+            verify(heard(from) !== "")
+            store.eventChanges = ({})
+        }
+        function test_deafen() {
+            const last = () => root.sent.filter(c => c.cmd === "mute").pop()
+            const now = (muted, deafened) => { const c = call("102", ["11", "12"]); c.active.muted = muted; c.active.deafened = deafened
+                c.active.participants[1].muted = true; c.active.participants[2].deafened = true; core.event(c) }
+            now(false, false)
+            store.setDeafened(true)
+            compare(last().deafened, true); compare(last().muted, false)
+            now(false, true)
+            store.setMuted(true)                              // another go at the microphone keeps the sound off
+            compare(last().deafened, true); compare(last().muted, true)
+            now(true, true)
+            store.setMuted(false)                             // talking again: hearing again
+            compare(last().deafened, false); compare(last().muted, false)
+            now(true, true)
+            store.setDeafened(false)                          // the microphone stays as it was
+            compare(last().deafened, false); compare(last().muted, true)
+            now(false, true)
+            page.setSource("../qml/CallView.qml", { store: store })
+            wait(200)
+            verify(find(page.item, i => i.objectName === "tileMuted"))
+            verify(find(page.item, i => i.objectName === "tileDeafened"))
+            compare(store.micOff, true)
+            picture("deafened")
+            now(false, false); picture("hearing")
+            page.setSource("")
         }
         function test_details() {
             const made = Qt.createComponent("../qml/PreferencesWindow.qml")
@@ -299,6 +455,7 @@ Item {
         }
         function test_message_events() {
             store.page = "home"
+            store.unread = ({})
             store.changeEvent("firstMessage", { speak: true, says: "First from @" })
             store.changeEvent("message", { speak: true, says: "More from @" })
             for (const n of ["1", "2"])

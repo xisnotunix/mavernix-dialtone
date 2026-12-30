@@ -17,6 +17,8 @@ Rectangle {
     // the call alone on the whole screen (its own window)
     property bool fullscreen: false
     readonly property var call: store.activeCall
+    // on Discord: not Echo's call, nor the phone's
+    readonly property bool discord: !!call && !call.phone && call.channel !== store.echoId
     // the others in the call (or, while it rings, the people being called)
     readonly property var others: {
         if (!call) return []
@@ -49,11 +51,22 @@ Rectangle {
         : Math.max(100, Math.min(302, height - 232, width - 40))
     readonly property int boxY: compact ? Math.floor((height - 116 - box) / 2)
         : height - box - Math.floor((height - box) / 2)
-    // a group: 220-point pictures side by side, the strip centred above the room for the names
-    readonly property int tile: Math.max(60, Math.min(compact ? 150 : 220, Math.floor((width + 1) / Math.max(1, others.length)),
-                                                      compact ? height - 96 : height - 160))
-    readonly property int stripY: compact ? Math.floor((height - 56 - tile - 2) / 2)
-        : Math.max(0, Math.floor((height - 136 - tile - 2) / 2))
+    // a group: 220-point pictures side by side, the strip centred above the room for the names.
+    // A crowd that would be smaller than 110 so goes in rows, as large as they fit
+    readonly property int most: compact ? 150 : 220
+    readonly property int room: compact ? height - 96 : height - 160
+    readonly property int columns: {
+        const n = Math.max(1, others.length)
+        const size = c => Math.min(most, Math.floor((width + 1) / c), Math.floor(room / Math.ceil(n / c)))
+        if (size(n) >= 110) return n
+        let best = n
+        for (let c = n - 1; c > 0; c--) if (size(c) > size(best)) best = c
+        return best
+    }
+    readonly property int rows: Math.ceil(Math.max(1, others.length) / columns)
+    readonly property int tile: Math.max(24, Math.min(most, Math.floor((width + 1) / columns), Math.floor(room / rows)))
+    readonly property int stripY: compact ? Math.floor((height - 56 - rows * tile - 2) / 2)
+        : Math.max(0, Math.floor((height - 136 - rows * tile - 2) / 2))
 
     color: "black"
     // UnifiedCallViewBackground: CallTopgradient stretched over the top 325 points,
@@ -79,6 +92,59 @@ Rectangle {
         return (seconds >= 3600 ? Math.floor(seconds / 3600) + ":" : "") + two(Math.floor(seconds / 60) % 60) + ":" + two(seconds % 60)
     }
 
+    // sharing their screen: a click watches it
+    component LiveMark: Rectangle {
+        property string user: ""
+        visible: !!stage.flags[user]?.streaming
+        width: live.implicitWidth + 12; height: 18; radius: 3
+        color: "#d93a2b"
+        Text { id: live; anchors.centerIn: parent; text: stage.watching === parent.user ? "WATCHING" : "LIVE ▸ Watch"
+               font.family: Theme.ui; font.pixelSize: 10; font.bold: true; color: "white" }
+    }
+    // their microphone off; their sound too (then they hear nobody)
+    component OffMarks: Rectangle {
+        id: off
+        property string user: ""
+        readonly property var state: stage.flags[user]
+        visible: !!state?.muted || !!state?.deafened
+        width: marks.width + 4; height: 26; radius: 4
+        color: "#c0000000"
+        Row {
+            id: marks
+            anchors.centerIn: parent
+            // (the pictures are 40 wide with a glyph of 16 in the middle)
+            Item {
+                objectName: "tileMuted"
+                width: 24; height: 26
+                Image { anchors.centerIn: parent; source: stage.store.image("CallSmallUnmute") }
+            }
+            Item {
+                objectName: "tileDeafened"
+                visible: !!off.state?.deafened
+                width: 26; height: 26
+                Image { anchors.centerIn: parent; source: stage.store.extra("CallSmallDeafened") }
+            }
+        }
+    }
+    // the arrow of a person's menu
+    component MenuArrow: Canvas {
+        width: 7; height: 4
+        onPaint: {
+            const c = getContext("2d")
+            c.fillStyle = "white"
+            c.beginPath(); c.moveTo(0, 0); c.lineTo(7, 0); c.lineTo(3.5, 4); c.closePath(); c.fill()
+        }
+    }
+    // a person's menu: Skype's, and how loud they are here (while the core can tell)
+    function showPersonMenu(person, item, x, y) {
+        if (!person?.id || call?.phone) return
+        const now = store.volumeOf(person.id)
+        personMenu.entries = store.personEntries(person).concat(now ? ["-",
+            { text: "Volume…", action: () => volumePanel.show(person) },
+            { text: "Mute for Me", checked: now.muted, action: () => store.setVolume(person.id, now.percent, !now.muted) }] : [])
+        personMenu.popupAt(item, x, y)
+    }
+
     // --- one person's video over the whole stage, their name and the time at the bottom
     Rectangle {
         visible: !!stage.bigVideo && stage.watching === ""
@@ -94,7 +160,25 @@ Rectangle {
             fillMode: Image.PreserveAspectFit
             cache: false
         }
+        LiveMark { id: bigLive; user: stage.bigVideo?.id ?? ""; x: 12; y: 12 }
+        MouseArea {
+            anchors.fill: bigLive
+            enabled: bigLive.visible
+            cursorShape: Qt.PointingHandCursor
+            onClicked: stage.store.watchStream(stage.bigVideo.id)
+        }
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: point => stage.showPersonMenu(stage.bigVideo, parent, point.position.x, point.position.y)
+        }
+        // (the corner on the right is the watermark's)
+        OffMarks {
+            user: stage.bigVideo?.id ?? ""
+            anchors.left: bigNames.right; anchors.leftMargin: 10
+            anchors.verticalCenter: bigNames.verticalCenter
+        }
         Column {
+            id: bigNames
             x: 16; anchors.bottom: parent.bottom; anchors.bottomMargin: 14
             Text { text: stage.bigVideo?.name ?? ""; font.family: Theme.ui; font.pixelSize: 14; color: "white"; style: Text.Outline; styleColor: "#80000000" }
             Text { text: stage.connected ? stage.clock() : ""; font.family: Theme.ui; font.pixelSize: 12; color: "#dde6ee"; style: Text.Outline; styleColor: "#80000000" }
@@ -128,14 +212,11 @@ Rectangle {
             fillMode: Image.PreserveAspectCrop
             cache: false
         }
-        // sharing their screen: a click watches it
-        Rectangle {
-            visible: tileFrame.streaming
-            anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 6
-            width: live.implicitWidth + 12; height: 18; radius: 3
-            color: "#d93a2b"
-            Text { id: live; anchors.centerIn: parent; text: stage.watching === tileFrame.person.id ? "WATCHING" : "LIVE ▸ Watch"
-                   font.family: Theme.ui; font.pixelSize: 10; font.bold: true; color: "white" }
+        LiveMark { user: tileFrame.person.id ?? ""; anchors.left: parent.left; anchors.top: parent.top; anchors.margins: 6 }
+        OffMarks { user: tileFrame.person.id ?? ""; anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 6 }
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: point => stage.showPersonMenu(tileFrame.person, tileFrame, point.position.x, point.position.y)
         }
         MouseArea {
             anchors.fill: parent
@@ -157,28 +238,36 @@ Rectangle {
     Rectangle {
         id: strip
         visible: !stage.bigVideo && !stage.single
-        width: stage.others.length * stage.tile + 3; height: stage.tile + 2
+        width: stage.columns * stage.tile + 3; height: stage.rows * stage.tile + 2
         x: Math.floor((stage.width - width) / 2)
         y: stage.stripY
         color: "transparent"
-        border.color: "#33ffffff"
-        Row {
+        border.color: stage.rows > 1 ? "transparent" : "#33ffffff"
+        Item {
             x: 1; y: 1
             Repeater {
-                model: stage.single ? [] : stage.others
+                // (by number: a report comes with every word spoken, and the pictures stay)
+                model: stage.single ? 0 : stage.others.length
                 Tile {
                     id: groupTile
-                    required property var modelData
-                    person: modelData
+                    required property int index
+                    readonly property int row: Math.floor(index / stage.columns)
+                    // the last row, when it isn't full, stands in the middle
+                    readonly property int short: row === stage.rows - 1 ? stage.rows * stage.columns - stage.others.length : 0
+                    person: stage.others[index] ?? ({})
+                    x: (index % stage.columns) * stage.tile + Math.floor(short * stage.tile / 2)
+                    y: row * stage.tile
                     width: stage.tile; height: stage.tile
                     border.width: talking ? 2 : 0
                     // CallParticipantPillControl: 28 high, 16 above the bottom, centred
+                    // (tiny pictures have only the menu, under the right button)
                     Row {
                         id: pill
+                        visible: groupTile.width >= 72
                         anchors.horizontalCenter: parent.horizontalCenter
-                        y: parent.height - 16 - 28
+                        y: parent.height - (groupTile.width < 110 ? 6 : 16) - 28
                         TapHandler {
-                            onTapped: { personMenu.entries = stage.store.personEntries(groupTile.person); personMenu.popupAt(pill, 0, pill.height + 1) }
+                            onTapped: stage.showPersonMenu(groupTile.person, pill, 0, pill.height + 1)
                         }
                         Image { source: stage.store.image("ParticipantPillCallLeft") }
                         Image {
@@ -199,15 +288,7 @@ Rectangle {
                                 color: "white"
                             }
                             // the person's menu
-                            Canvas {
-                                x: parent.width - 5; y: 12
-                                width: 7; height: 4
-                                onPaint: {
-                                    const c = getContext("2d")
-                                    c.fillStyle = "white"
-                                    c.beginPath(); c.moveTo(0, 0); c.lineTo(7, 0); c.lineTo(3.5, 4); c.closePath(); c.fill()
-                                }
-                            }
+                            MenuArrow { x: parent.width - 5; y: 12 }
                         }
                         Image { source: stage.store.image("ParticipantPillCallRight") }
                     }
@@ -217,6 +298,13 @@ Rectangle {
     }
 
     MacMenu { id: personMenu; parent: stage; width: 180 }
+    CallVolumePanel {
+        id: volumePanel
+        store: stage.store
+        parent: stage
+        x: Math.floor((stage.width - width) / 2)
+        y: Math.floor((stage.height - 56 - height) / 2)
+    }
 
     // under one person: their name (Helvetica 16) and the time (12), white; for a group only
     // while it rings or fails
@@ -235,6 +323,15 @@ Rectangle {
             text: stage.store.title(stage.store.conversation(stage.call?.channel ?? ""))
             font.family: Theme.helveticaNeue; font.pixelSize: 16
             color: "white"
+            // their menu, as a group's people have it on their pills
+            Item {
+                id: singleName
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: Math.min(parent.implicitWidth, parent.width) + 30; height: parent.height
+                MenuArrow { visible: !!stage.others[0] && !stage.call?.phone && (nameHover.hovered || personMenu.visible); x: parent.width - 8; y: 13 }
+                HoverHandler { id: nameHover }
+                TapHandler { onTapped: stage.showPersonMenu(stage.others[0], singleName, 0, singleName.height) }
+            }
         }
         Text {
             width: parent.width
@@ -287,9 +384,10 @@ Rectangle {
     // --- your own camera, small in the corner (reference/22)
     Rectangle {
         visible: !!stage.call?.camera && !!stage.store.frames["self-self"]
-        anchors.right: parent.right; anchors.rightMargin: 14
-        anchors.bottom: parent.bottom; anchors.bottomMargin: 56 + 14
-        width: stage.compact ? 120 : 176; height: width * 3 / 4
+        // (132 x 99, 16 from the corner, by the picture's 302-point box in that shot)
+        anchors.right: parent.right; anchors.rightMargin: 16
+        anchors.bottom: parent.bottom; anchors.bottomMargin: 56 + 16
+        width: stage.compact ? 100 : 132; height: width * 3 / 4
         color: "black"
         border.color: "#60ffffff"
         Image {
@@ -298,6 +396,24 @@ Rectangle {
             fillMode: Image.PreserveAspectCrop
             cache: false
             mirror: true
+        }
+    }
+
+    // --- the phone's call put on hold there: Skype's overlay (CallOverlayViews.nib)
+    Image {
+        objectName: "holdOverlay"
+        visible: !!stage.call?.held
+        anchors.horizontalCenter: parent.horizontalCenter
+        y: Math.floor((parent.height - height) / 2)
+        source: stage.store.image("CallOverlayBackground")
+        Image { x: 52; y: 52; source: stage.store.image("CallOverlayHold") }
+        Text {
+            x: 40; y: 129; width: 120
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            text: "Call on hold"
+            font.family: Theme.helveticaNeue; font.pixelSize: 14
+            color: "#d7d7d7"
         }
     }
 
@@ -336,24 +452,23 @@ Rectangle {
             anchors.horizontalCenter: parent.horizontalCenter
             y: 13
             spacing: 6
-            // the microphone: on, or crossed out while muted
-            Image {
-                source: stage.store.image((stage.call?.muted ? "CallSmallUnmute" : "CallSmallMute") + (micArea.pressed ? "Down" : ""))
-                MouseArea { id: micArea; anchors.fill: parent; onClicked: stage.store.setMuted(!(stage.call?.muted ?? false)) }
-                ToolTip.visible: micHover.hovered
-                ToolTip.text: stage.call?.muted ? "Unmute" : "Mute"
-                HoverHandler { id: micHover }
-            }
+            // in CallToolbarView.nib's order: the video, the microphone, +, the hang-up; the screen and
+            // everyone's sound, which Skype had no buttons for, beside their kin
             // your camera on or off
+            // (neither Echo nor the phone has video)
             Image {
+                objectName: "cameraButton"
+                visible: stage.discord
                 source: stage.store.image((stage.call?.camera ? "CallSmallVideoStop" : "CallSmallVideoStart") + (camArea.pressed ? "Down" : ""))
                 MouseArea { id: camArea; anchors.fill: parent; onClicked: stage.store.setCamera(!(stage.call?.camera ?? false)) }
                 ToolTip.visible: camHover.hovered
-                ToolTip.text: stage.call?.camera ? "Stop My Video" : "Start My Video"
+                ToolTip.text: stage.call?.camera ? "Stop video" : "Start video"
                 HoverHandler { id: camHover }
             }
             // your screen shared or not (the system asks which screen or window)
             Item {
+                objectName: "shareButton"
+                visible: stage.discord
                 width: 40; height: 32
                 Image {
                     anchors.centerIn: parent
@@ -365,10 +480,31 @@ Rectangle {
                 ToolTip.text: stage.store.sharing ? "Stop Sharing Screen" : "Share Screen…"
                 HoverHandler { id: shareHover }
             }
+            // the microphone: on, or crossed out while muted
+            // (the phone mutes its own)
+            Image {
+                objectName: "micButton"
+                visible: !stage.call?.phone
+                source: stage.store.image((stage.store.micOff ? "CallSmallUnmute" : "CallSmallMute") + (micArea.pressed ? "Down" : ""))
+                MouseArea { id: micArea; anchors.fill: parent; onClicked: stage.store.setMuted(!stage.store.micOff) }
+                ToolTip.visible: micHover.hovered
+                ToolTip.text: stage.store.micOff ? "Unmute your microphone" : "Mute your microphone"
+                HoverHandler { id: micHover }
+            }
+            // everyone's sound: on, or crossed out (not for the phone's calls, nor Echo's)
+            Image {
+                visible: stage.discord
+                source: stage.store.extra(stage.call?.deafened ? "CallSmallDeafened" : "CallSmallDeafen")
+                opacity: deafArea.pressed ? 0.6 : 1
+                MouseArea { id: deafArea; anchors.fill: parent; onClicked: stage.store.setDeafened(!stage.call?.deafened) }
+                ToolTip.visible: deafHover.hovered
+                ToolTip.text: stage.call?.deafened ? "Turn Sound On" : "Turn Sound Off"
+                HoverHandler { id: deafHover }
+            }
             // + : people added to this call's conversation (a direct call becomes a group)
             Image {
                 id: addButton
-                readonly property bool can: !!stage.call && !stage.call.guild
+                readonly property bool can: stage.discord && !stage.call.guild
                 source: stage.store.image("CallSmallAdd" + (addArea.pressed ? "Down" : ""))
                 opacity: can ? 1 : 0.4
                 MouseArea { id: addArea; anchors.fill: parent; enabled: addButton.can; onClicked: callPeople.open() }
@@ -387,7 +523,7 @@ Rectangle {
                 source: stage.store.image("CallSmallHangup" + (hangArea.pressed ? "Down" : ""))
                 MouseArea { id: hangArea; anchors.fill: parent; onClicked: stage.store.hangUp() }
                 ToolTip.visible: hangHover.hovered
-                ToolTip.text: "Hang up"
+                ToolTip.text: "Hang Up"
                 HoverHandler { id: hangHover }
             }
         }

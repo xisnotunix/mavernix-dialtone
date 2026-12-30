@@ -87,21 +87,23 @@ Rectangle {
             x: 14
             anchors.verticalCenter: parent.verticalCenter
             spacing: 4
-            readonly property var all: [{ id: "online", title: "Online" }, { id: "all", title: "All" }]
-                .concat(view.store.lists.map((l, i) => ({ id: "list:" + i, title: l.name })))
-            // as many as fit before Add Contact; the rest under "more lists"
+            // the user's own lists come before Online and All (reference/10)
+            readonly property var own: view.store.lists.map((l, i) => ({ id: "list:" + i, title: l.name }))
+            readonly property var fixed: [{ id: "online", title: "Online" }, { id: "all", title: "All" }]
+            // as many lists as fit before Add Contact; the rest under "more lists"
             FontMetrics { id: measure; font.family: view.uiFont; font.pixelSize: 12; font.bold: true }
             readonly property int fit: {
                 let used = 0
                 const room = view.width - 14 - 210 - 34
-                for (let i = 0; i < all.length; i++) {
-                    used += Math.ceil(measure.advanceWidth(all[i].title)) + 24
-                    if (used > room) return Math.max(2, i)
+                for (const tab of fixed) used += Math.ceil(measure.advanceWidth(tab.title)) + 24
+                for (let i = 0; i < own.length; i++) {
+                    used += Math.ceil(measure.advanceWidth(own[i].title)) + 24
+                    if (used > room) return i
                 }
-                return all.length
+                return own.length
             }
             Repeater {
-                model: bar.all.slice(0, bar.fit)
+                model: bar.own.slice(0, bar.fit).concat(bar.fixed)
                 Rectangle {
                     required property var modelData
                     readonly property bool chosen: view.show === modelData.id
@@ -132,7 +134,7 @@ Rectangle {
             // the lists that don't fit
             Text {
                 id: more
-                visible: bar.fit < bar.all.length
+                visible: bar.fit < bar.own.length
                 height: 18
                 leftPadding: 4; rightPadding: 4
                 verticalAlignment: Text.AlignVCenter
@@ -142,7 +144,7 @@ Rectangle {
                 MouseArea {
                     anchors.fill: parent
                     onClicked: {
-                        listMenu.entries = bar.all.slice(bar.fit).map(l => ({ text: l.title, checked: view.show === l.id, action: () => view.show = l.id }))
+                        listMenu.entries = bar.own.slice(bar.fit).map(l => ({ text: l.title, checked: view.show === l.id, action: () => view.show = l.id }))
                         listMenu.popupAt(more, 0, more.height + 4)
                     }
                 }
@@ -367,47 +369,15 @@ Rectangle {
     }
 
     // --- as rows
-    ListView {
+    ContactsTable {
         visible: !view.grid
         y: filters.height + (requestList.visible ? requestList.height : 0)
         width: parent.width
         height: parent.height - y
-        clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        ScrollBar.vertical: ScrollBar {}
-        model: view.people
-        delegate: Rectangle {
-            id: line
-            required property var modelData
-            required property int index
-            width: ListView.view.width
-            height: 52
-            color: index % 2 ? "#f5f7fa" : "white"
-            Rectangle {
-                id: small
-                x: 14; anchors.verticalCenter: parent.verticalCenter
-                width: 38; height: 38
-                border.color: "#c8c8c8"
-                Image { anchors.fill: parent; anchors.margins: 1; source: line.modelData.avatar || view.store.image("PictureContact46"); fillMode: Image.PreserveAspectCrop }
-            }
-            Image { x: 62; anchors.verticalCenter: parent.verticalCenter; source: view.store.presenceImage(view.store.presenceOf(line.modelData.id)) }
-            Text {
-                x: 82; y: 10
-                text: line.modelData.name
-                font.family: view.uiFont; font.pixelSize: 12; font.bold: true; color: "#222"
-            }
-            Text {
-                x: 82; y: 27
-                width: parent.width - 100
-                elide: Text.ElideRight
-                text: view.statusText(line.modelData)
-                font.family: view.uiFont; font.pixelSize: 11; color: "#8a8a8a"
-            }
-            MouseArea {
-                anchors.fill: parent
-                acceptedButtons: Qt.LeftButton | Qt.RightButton
-                onClicked: mouse => mouse.button === Qt.RightButton ? view.contactMenu(line.modelData, line, mouse.x, mouse.y) : view.openWith(line.modelData)
-            }
-        }
+        store: view.store
+        people: visible ? view.people : []
+        statusText: view.statusText
+        onChosen: person => view.openWith(person)
+        onMenuAsked: (person, item, x, y) => view.contactMenu(person, item, x, y)
     }
 }

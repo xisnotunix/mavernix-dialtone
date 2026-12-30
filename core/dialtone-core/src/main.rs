@@ -15,6 +15,11 @@
 //!   read {channel, message}
 //!   forum {channel, more?} / new_post {channel, title, text, tags} / new_thread {channel, name, message?}
 //!   stickers / open_dm {user}
+//!   pins {channel, before?} / pin {channel, message, pinned} / leave_server {server}
+//!   audio {refresh?, input?, output?, camera?, input_percent?, output_percent?, profile?, meter?}
+//!   unread {channel, message}       that message and what follows count as not read
+//!   rename_contact {user, name} / rename_group {channel, name}
+//!   block {user, blocked} / remove_friend {user}
 //!
 //! Events ({"event": ...}):
 //!   signed_out {reason?}            no session: show the sign-in window
@@ -23,14 +28,19 @@
 //!   captcha_done                    it was passed; the sign-in goes on
 //!   login_failed {message}
 //!   qr {url} / qr_scanned {name?, avatar?} / qr_stopped {message}
-//!   connecting / ready {user, conversations} / disconnected / resumed
-//!   friends {friends}               presence {updates}
-//!   message {message} / message_update {...} / message_delete {channel, id}
+//!   connecting / ready {user, conversations, features} / disconnected / resumed
+//!   friends {friends, blocked}      presence {updates}
+//!   message {message}               message.quiet: it is not to ring or pop up (muted in Discord, sent
+//!                                   silently, a blocked person); message.named: on a server, it names you
+//!   message_update {...} / message_delete {channel, id}
 //!   history {channel, older, messages}
 //!   send_result {nonce, ok, message?, error?}
 //!   typing {channel, user}
 //!   threads {parents} / forum {channel, more, tags, posts, ...} / thread_created {parent, id?, name?, error?}
 //!   stickers {sets, anywhere}
+//!   pins {channel, hits, more?, error?} / pinned {channel, message, pinned, ok, error?}
+//!   leave_failed {server, error}    (a server left just goes from "servers")
+//!   audio {inputs, outputs, cameras, ..., meter: true} / audio_level {level: dB, or null when not listening}
 
 mod app_settings;
 mod cache;
@@ -59,6 +69,9 @@ use tokio::sync::{Notify, mpsc, watch as tokio_watch};
 
 /// Discord's epoch, for the time inside an id.
 const DISCORD_EPOCH_MS: u64 = 1_420_070_400_000;
+
+/// What this core can do that earlier ones couldn't: the window shows the menu items that need it.
+const FEATURES: &[&str] = &["unread", "rename_contact", "rename_group", "block", "remove_friend", "pins", "leave_server"];
 
 /// Where pictures of a call go for the window: /dev/shm/dialtone-video-<user id>/<kind>-<id>.jpg,
 /// one file per picture source, replaced as new pictures come (at most 15 a second).
@@ -327,25 +340,31 @@ fn qr_svg(text: &str) -> Option<String> {
 	))
 }
 
-/// Whether `user` may see `channel`, worked out as Discord does: the owner sees all; else the
-/// @everyone role and the member's roles, Administrator seeing all, then the channel's
-/// overwrites for @everyone, for the member's roles, and for the member. Without the data to
-/// tell (roles not sent), the channel shows: better one too many than one missing.
+/// Whether `user` may see `channel`. Without the data to tell (roles not sent), the channel
+/// shows: better one too many than one missing.
 fn can_view(permissions: &client_core::permissions::Permissions, user: Id, channel: &model::Channel) -> bool {
-	use model::permissions::{ADMINISTRATOR, VIEW_CHANNEL};
-	let Some(guild_id) = channel.guild else { return true };
-	let Some(guild) = permissions.guilds.get(&guild_id) else { return true };
+	channel_bits(permissions, user, channel).is_none_or(|bits| bits & model::permissions::VIEW_CHANNEL != 0)
+}
+
+/// What `user` may do in a server's `channel`, worked out as Discord does: the owner may do
+/// all; else the @everyone role and the member's roles, Administrator allowing all, then the
+/// channel's overwrites for @everyone, for the member's roles, and for the member. None
+/// without the data to tell.
+fn channel_bits(permissions: &client_core::permissions::Permissions, user: Id, channel: &model::Channel) -> Option<u128> {
+	use model::permissions::ADMINISTRATOR;
+	let guild_id = channel.guild?;
+	let guild = permissions.guilds.get(&guild_id)?;
 	if guild.owner == Some(user) {
-		return true;
+		return Some(u128::MAX);
 	}
-	let Some(roles) = guild.roles.as_deref() else { return true };
+	let roles = guild.roles.as_deref()?;
 	let member_roles: &[Id] = guild.member.as_ref().map_or(&[], |member| member.roles.as_slice());
 	let mut bits = roles.iter().find(|role| role.id == guild_id).map_or(0, |role| role.bits);
 	for role in roles.iter().filter(|role| member_roles.contains(&role.id)) {
 		bits |= role.bits;
 	}
 	if bits & ADMINISTRATOR != 0 {
-		return true;
+		return Some(u128::MAX);
 	}
 	let overwrites = permissions.channels.get(&channel.id).and_then(|c| c.overwrites.as_deref()).unwrap_or(&[]);
 	if let Some(everyone) = overwrites.iter().find(|o| o.id == guild_id) {
@@ -360,7 +379,7 @@ fn can_view(permissions: &client_core::permissions::Permissions, user: Id, chann
 	if let Some(own) = overwrites.iter().find(|o| o.kind == 1 && o.id == user) {
 		bits = (bits & !own.deny) | own.allow;
 	}
-	bits & VIEW_CHANNEL != 0
+	Some(bits)
 }
 
 /// The servers, each with its channels in their categories, in Discord's order; only the
@@ -375,7 +394,17 @@ fn servers_json(guilds: &[model::Guild], channels: &[model::Channel], permission
 			let shown = |channel: &&model::Channel| {
 				matches!(channel.kind, 0 | 2 | 5 | 13 | 15 | 16) && can_view(permissions, user, channel)
 			};
-			let entry = |channel: &model::Channel| json!({"id": id(channel.id), "name": channel.name, "kind": channel.kind});
+			let entry = |channel: &model::Channel| {
+				let bits = channel_bits(permissions, user, channel);
+				json!({
+					"id": id(channel.id),
+					"name": channel.name,
+					"kind": channel.kind,
+					"can_pin": bits.is_some_and(|bits| bits & model::permissions::PIN_MESSAGES != 0),
+					// another server's stickers may be sent here
+					"other_stickers": bits.is_none_or(|bits| bits & model::permissions::USE_EXTERNAL_STICKERS != 0),
+				})
+			};
 			let mut groups = Vec::new();
 			// channels outside any category come first, as Discord lists them
 			let loose: Vec<Value> = own.iter().filter(|c| c.parent_id.is_none() && shown(c)).map(|c| entry(c)).collect();
@@ -397,6 +426,8 @@ fn servers_json(guilds: &[model::Guild], channels: &[model::Channel], permission
 				"name": guild.name,
 				"icon": guild.icon.as_ref().map(|hash| format!("https://cdn.discordapp.com/icons/{}/{}.png?size=64", guild.id.0, hash)),
 				"categories": groups,
+				// (its owner would have to give it to someone else first)
+				"can_leave": permissions.guilds.get(&guild.id).and_then(|g| g.owner).is_some_and(|owner| owner != user),
 				// coloured roles, highest first: a member's name takes the first of theirs
 				"roles": permissions.guilds.get(&guild.id).and_then(|g| g.roles.as_ref()).map(|roles| {
 					let mut coloured: Vec<&model::permissions::Role> = roles.iter().filter(|role| role.color != 0).collect();
@@ -454,11 +485,12 @@ fn translate(event: &Event) {
 			"user": user_json(user),
 			"conversations": conversations_json(channels),
 			"servers": servers_json(guilds, channels, permissions, user.id),
+			"features": FEATURES,
 		}));
 		return;
 	}
 	match event {
-		Event::Message(message) => out(json!({"event": "message", "message": message_json(&message)})),
+		// (Event::Message: once the client state has seen it, see report_message)
 		Event::Patch(patch) => {
 			let mut update = json!({"event": "message_update", "id": id(patch.id), "channel": id(patch.channel)});
 			if let Some(text) = patch_text(&patch.content) {
@@ -509,17 +541,47 @@ fn translate(event: &Event) {
 				.collect();
 			out(json!({"event": "presence", "updates": updates}));
 		}
-		Event::UserAction(client_core::user_actions::Event::Friends(Some(friends))) => {
-			let friends: Vec<Value> = friends
-				.iter()
-				.map(|(user, note)| {
-					let mut entry = user_json(user);
-					entry["note"] = Value::String(note.clone());
-					entry
-				})
-				.collect();
-			out(json!({"event": "friends", "friends": friends}));
+		// a contact's menu: what Discord didn't take
+		Event::UserAction(client_core::user_actions::Event::Written { action, result: Err(failure), .. }) => {
+			use client_core::user_actions::Action;
+			if matches!(action, Action::Nickname { .. } | Action::Block { .. } | Action::ProfileFriend { friend: false, .. }) {
+				out(json!({"event": "action_failed", "message": failure.label()}));
+			}
 		}
+		Event::GroupAction(client_core::group_actions::Event::Written { result: Err(failure), .. }) => {
+			out(json!({"event": "action_failed", "message": failure.label()}))
+		}
+		// (pinned messages come back as a search does; the number says they are ours)
+		Event::Search { channel, request, result } if *request >= OWN_REQUESTS => match result {
+			Ok(client_core::search::Outcome::Pins(page)) => out(json!({
+				"event": "pins",
+				"channel": id(*channel),
+				// where the next page starts, when there is one (too long for a JSON number)
+				"more": page.pin_cursor.map(|cursor| cursor.to_string()),
+				"hits": page.hits.iter().map(|hit| json!({
+					"id": id(hit.id),
+					"channel": id(hit.channel),
+					"author": user_json(&hit.author),
+					"text": hit.excerpt,
+					"time": time_of(hit.id),
+					"files": hit.attachments.iter().map(|file| file.filename.clone()).collect::<Vec<_>>(),
+				})).collect::<Vec<_>>(),
+			})),
+			Ok(_) => {}
+			Err(failure) => out(json!({"event": "pins", "channel": id(*channel), "error": failure.label(), "hits": []})),
+		},
+		Event::Pinned { channel, message, pinned, result, .. } => {
+			let mut report = json!({"event": "pinned", "channel": id(*channel), "message": id(*message), "pinned": pinned, "ok": result.is_ok()});
+			if let Err(failure) = result {
+				report["error"] = json!(failure.label());
+			}
+			out(report);
+		}
+		Event::ServerAction(client_core::server_actions::Event::Written {
+			action: client_core::server_actions::Action::Leave(guild),
+			result: Err(failure),
+			..
+		}) => out(json!({"event": "leave_failed", "server": id(*guild), "error": failure.label()})),
 		Event::Search { channel, result, .. } => match result {
 			Ok(client_core::search::Outcome::Page(page)) => out(json!({
 				"event": "search",
@@ -588,7 +650,8 @@ fn translate(event: &Event) {
 	}
 }
 
-/// Channel actions sent from here, not through the client state, are numbered from this.
+/// Channel actions and lists of pinned messages asked for from here, not through the client
+/// state, are numbered from this.
 const OWN_REQUESTS: u64 = 1 << 40;
 
 /// The running connection, with what pumps its events out.
@@ -619,8 +682,14 @@ struct Core {
 	last_call: String,
 	last_unread: String,
 	last_people: String,
+	last_friends: String,
 	last_privacy: String,
 	last_audio: String,
+	/// The window shows its microphone meter (Preferences › Audio/Video): the microphone is
+	/// open for it then, and only then.
+	meter_wanted: bool,
+	meter: Option<discord_voice::audio::Audio>,
+	last_level: Option<i32>,
 	captcha: Option<CaptchaWait>,
 	last_members: String,
 	last_profile: String,
@@ -637,6 +706,9 @@ struct Core {
 	/// Someone the window wants to write to for the first time: "open" follows once the
 	/// conversation is there.
 	opening: Option<Id>,
+	/// A second call answered during another: its channel, the call left for it, and when.
+	/// It is joined once Discord and the audio devices have let go of the first.
+	switching: Option<(Id, (Id, u64), std::time::Instant)>,
 }
 
 enum Answer {
@@ -675,9 +747,11 @@ impl Core {
 		out(json!({"event": "connecting"}));
 		// a fresh client state for this connection: its events carry this generation
 		self.voice.stop();
+		self.switching = None;
 		self.state = client_core::State::default();
 		self.state.generation = self.generation;
 		self.state.auth = client_core::auth::AuthState::Authenticating;
+		self.last_friends.clear();
 		let connection = connection::Connection::start(
 			&self.runtime,
 			Arc::new(secret),
@@ -710,8 +784,9 @@ impl Core {
 
 	/// What the window shows of calls: the incoming one, the active one (its phase and its
 	/// people, who is speaking), and the private calls going on; sent only when it changes.
-	/// Discord's own unread state: {channel: [unread, count, mentions]} for every channel with
-	/// something new, so the counts here match the other devices. Sent when it changes.
+	/// Discord's own unread state: {channel: [unread, count, mentions, muted]} for every channel
+	/// with something new, so the counts here match the other devices. Sent when it changes (a
+	/// timed mute running out is such a change).
 	fn report_unread(&mut self) {
 		if !self.state.gateway_connected {
 			return;
@@ -722,7 +797,7 @@ impl Core {
 			let count = self.state.unread_count(channel.id);
 			let mentions = self.state.mention_count(channel.id);
 			if unread || count > 0 || mentions > 0 {
-				channels.insert(id(channel.id), json!([unread, count, mentions]));
+				channels.insert(id(channel.id), json!([unread, count, mentions, self.muted(channel)]));
 			}
 		}
 		let report = json!({"event": "unread", "channels": channels});
@@ -754,6 +829,46 @@ impl Core {
 		if key != self.last_people {
 			self.last_people = key;
 			out(report);
+		}
+	}
+
+	/// The friends, with the names given to them here ("nickname"), and the people blocked, as the
+	/// client state keeps them. Sent when they change, and only once Discord has taken what was asked:
+	/// the state shows a block before that.
+	fn report_friends(&mut self) {
+		if !self.state.gateway_connected || !self.state.friends_known() || self.state.user_action_pending() {
+			return;
+		}
+		let friends: Vec<Value> = self
+			.state
+			.friends()
+			.map(|user| {
+				let mut entry = user_json(user);
+				entry["note"] = json!(self.state.friend_username(user.id));
+				entry["nickname"] = json!(self.state.friend_nickname(user.id));
+				entry
+			})
+			.collect();
+		// (Discord's list of restricted people has the ignored ones too)
+		let blocked: Vec<Value> = self
+			.state
+			.restricted_users()
+			.filter(|(user, _, ignored)| !*ignored && self.state.user_blocked(user.id) == Some(true))
+			.map(|(user, _, _)| user_json(user))
+			.collect();
+		let report = json!({"event": "friends", "friends": friends, "blocked": blocked});
+		let key = report.to_string();
+		if key != self.last_friends {
+			self.last_friends = key;
+			out(report);
+		}
+	}
+
+	/// An action the client state let through goes to Discord; one it refused is told.
+	fn act(&self, command: Option<Command>, refused: &str) {
+		match command {
+			Some(command) => self.command(command),
+			None => out(json!({"event": "action_failed", "message": refused})),
 		}
 	}
 
@@ -790,6 +905,9 @@ impl Core {
 			"event": "audio",
 			"inputs": pairs(&ui.voice_inputs),
 			"outputs": pairs(&ui.voice_outputs),
+			"cameras": pairs(&ui.voice_cameras),
+			"camera": ui.voice_camera_device,
+			"meter": true,
 			"input": ui.voice_input,
 			"output": ui.voice_output,
 			"input_percent": ui.voice_gain.input_percent,
@@ -803,6 +921,38 @@ impl Core {
 		if key != self.last_audio {
 			self.last_audio = key;
 			out(report);
+		}
+	}
+
+	/// The microphone's level for the window's meter: Serein's local microphone test with the
+	/// speakers at nothing, so nobody hears themselves. A call has the microphone to itself.
+	fn poll_meter(&mut self) {
+		let level = if self.meter_wanted && self.state.voice.active.is_none() {
+			let ui = &self.messaging;
+			let devices = discord_voice::audio::Devices { input: ui.voice_input.clone(), output: ui.voice_output.clone() };
+			if self.meter.is_none() {
+				match discord_voice::audio::Audio::preview(devices.clone(), |_| {}) {
+					Ok(audio) => self.meter = Some(audio),
+					Err(error) => {
+						log(format!("no microphone meter: {error}"));
+						self.meter_wanted = false;
+					}
+				}
+			}
+			self.meter.as_ref().map(|audio| {
+				audio.set_devices(devices);
+				audio.set_gain(ui.voice_gain.input_percent, 0);
+				audio.set_processing(ui.voice_processing.effective());
+				audio.set_ready(true);
+				audio.preview_level_db() as i32
+			})
+		} else {
+			self.meter = None;
+			None
+		};
+		if level != self.last_level {
+			self.last_level = level;
+			out(json!({"event": "audio_level", "level": level}));
 		}
 	}
 
@@ -1099,9 +1249,66 @@ impl Core {
 		}
 	}
 
+	/// Muted in Discord now: a conversation, or a channel, its category or its server, or a thread.
+	fn muted(&self, channel: &model::Channel) -> bool {
+		if channel.guild.is_none() {
+			return self.state.dm_muted(channel.id) == Some(true);
+		}
+		let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
+		self.state.muted_for_guild_rail(channel)
+			|| self.state.thread_member(channel.id).is_some_and(|member| member.muted_at(now))
+	}
+
+	/// A message that came in, once the client state has seen it: whether it may ring and pop up
+	/// is Serein's decision (it queues a notification, or doesn't), and it names you if it added
+	/// to the channel's mentions. Without Discord's notification settings nothing is said of it.
+	fn report_message(&mut self, channel: Id, message: Id, mentions: u32, mut report: Value) {
+		let mut allowed = false;
+		while let Some(notification) = self.state.take_notification() {
+			allowed |= notification.message == message;
+		}
+		if self.state.notification_preferences_known() {
+			if let Some(place) = self.state.channel(channel) {
+				// (what was missed comes before the connection counts as back: Serein allows nothing then)
+				let connected = self.state.gateway_connected;
+				report["quiet"] = json!(self.muted(place) || (connected && !allowed));
+				if connected && place.guild.is_some() {
+					report["named"] = json!(self.state.mention_count(channel) > mentions);
+				}
+			}
+		}
+		out(json!({"event": "message", "message": report}));
+	}
+
+	/// The second call, once the first one is over (as Serein's own call switch waits).
+	fn finish_switch(&mut self) {
+		let Some((channel, from, started)) = self.switching else { return };
+		let voice = &self.state.voice;
+		if voice.active.is_some() {
+			self.switching = None;
+		} else if voice.incoming != Some(channel) && !voice.has_dm_call(channel) {
+			self.switching = None;
+			out(json!({"event": "call_failed", "message": "The caller has hung up."}));
+		} else if (voice.departed == Some(from) || voice.abandoned == Some(from)) && self.messaging.voice_switch_ready {
+			self.switching = None;
+			match self.state.start_call(channel, false) {
+				Some(command) => self.voice_command(command),
+				None => out(json!({"event": "call_failed", "message": "This call can't be answered now."})),
+			}
+		} else if started.elapsed() >= std::time::Duration::from_secs(12) {
+			self.switching = None;
+			out(json!({"event": "call_failed", "message": "The first call didn't end in time. Try answering again."}));
+		}
+	}
+
 	fn report_call(&mut self) {
+		// our call, while Discord rings the people called
+		let ringing = self.state.outgoing_ring();
 		let voice = &self.state.voice;
 		let speaking: Vec<String> = self.messaging.voice_speaking.iter().map(|user| id(*user)).collect();
+		// how loud each person is here, and whom you've muted for yourself
+		let volumes = self.messaging.voice_user_volume_overrides();
+		let silenced = self.messaging.voice_user_mutes();
 		let active = voice.active.as_ref().map(|call| {
 			json!({
 				"channel": id(call.channel),
@@ -1113,17 +1320,25 @@ impl Core {
 				"connected_ms": call.connected_at.map(|at| at.elapsed().as_millis() as u64),
 				"watching": call.watching.map(id),
 				"error": call.error,
+				"ringing": ringing == Some(call.channel),
 				"participants": call.participants.iter().map(|p| json!({
 					"user": id(p.user), "muted": p.muted || p.server_muted, "deafened": p.deafened || p.server_deafened,
 					"video": p.video, "streaming": p.streaming,
+					"volume": volumes.iter().find(|(user, _)| *user == p.user.0).map_or(100, |(_, percent)| *percent),
+					"silenced": silenced.contains(&p.user.0),
 				})).collect::<Vec<_>>(),
 			})
 		});
 		let report = json!({
 			"event": "call",
 			"incoming": voice.incoming.map(id),
+			// shown but not rung, as in Serein: muted, blocked, Do Not Disturb
+			"incoming_quiet": self.state.notification_preferences_known()
+				&& voice.incoming.is_some_and(|channel| !self.state.notification_allowed(channel)),
 			"active": active,
 			"speaking": speaking,
+			// "answer" during another call ends that one first
+			"switches": true,
 			"sharing": self.messaging.screen.sharing,
 			"share_status": self.messaging.screen.status.to_string(),
 		});
@@ -1217,6 +1432,7 @@ impl Core {
 				self.last_call.clear();
 				self.last_unread.clear();
 				self.last_people.clear();
+				self.last_friends.clear();
 				self.last_privacy.clear();
 				self.last_rooms.clear();
 				self.last_threads.clear();
@@ -1387,10 +1603,18 @@ impl Core {
 				}
 			}
 			// Preferences › Audio/Video: {refresh} looks for devices; {input, output} chooses them
-			// ("" for the system's own); {input_percent, output_percent}; {profile}
+			// ("" for the system's own), {camera} too; {input_percent, output_percent}; {profile};
+			// {meter: true/false} opens and closes the microphone for the window's level meter
 			"audio" => {
 				if request["refresh"].as_bool() == Some(true) {
 					self.messaging.voice_refresh_devices = true;
+					self.messaging.voice_refresh_cameras = true;
+				}
+				if let Some(on) = request["meter"].as_bool() {
+					self.meter_wanted = on;
+				}
+				if let Some(camera) = request["camera"].as_str() {
+					self.messaging.voice_camera_device = (!camera.is_empty()).then(|| camera.to_owned());
 				}
 				if let Some(input) = request["input"].as_str() {
 					self.messaging.voice_input = (!input.is_empty()).then(|| input.to_owned());
@@ -1548,6 +1772,38 @@ impl Core {
 						"message": self.state.own_profile.error.unwrap_or("Open your profile again, then save.")})),
 				}
 			}
+			// a conversation's pinned messages, newest pin first: {channel, before?: "more" of the page before}
+			"pins" => {
+				if let Some(channel) = parse_id(&request["channel"]) {
+					let before = request["before"].as_str().and_then(|cursor| cursor.parse::<i128>().ok());
+					let request = OWN_REQUESTS + self.next_request();
+					self.command(Command::Pins { channel, before, request });
+				}
+			}
+			// {channel, message, pinned}
+			"pin" => {
+				if let (Some(channel), Some(message)) = (parse_id(&request["channel"]), parse_id(&request["message"])) {
+					let pinned = request["pinned"].as_bool().unwrap_or(true);
+					if self.state.permission(channel, model::permissions::PIN_MESSAGES) != Some(true) {
+						out(json!({"event": "pinned", "channel": id(channel), "message": id(message), "pinned": pinned, "ok": false,
+							"error": "You can't pin messages here."}));
+						return;
+					}
+					let request = OWN_REQUESTS + self.next_request();
+					self.command(Command::Pin { request, channel, message, pinned });
+				}
+			}
+			"leave_server" => {
+				if let Some(guild) = parse_id(&request["server"]) {
+					match self.state.leave_server(guild) {
+						Some(command) => self.command(command),
+						None => {
+							let error = self.state.leave_server_reason(guild).unwrap_or("Try again in a moment.");
+							out(json!({"event": "leave_failed", "server": id(guild), "error": error}));
+						}
+					}
+				}
+			}
 			"leave_group" => {
 				if let Some(channel) = parse_id(&request["channel"]) {
 					let request = self.next_request();
@@ -1611,6 +1867,51 @@ impl Core {
 					self.command(Command::MarkRead { channel, message, request, manual: false, mention_count: None });
 				}
 			}
+			// "Mark Conversation As Unread": read only up to before this message; a private
+			// conversation counts one message
+			"unread" => {
+				if let (Some(channel), Some(message)) = (parse_id(&request["channel"]), parse_id(&request["message"])) {
+					if message.0 == 0 {
+						return;
+					}
+					let private = self.state.channel(channel).is_some_and(|c| c.guild.is_none());
+					let request = self.next_request();
+					self.command(Command::MarkRead {
+						channel,
+						message: Id(message.0 - 1),
+						request,
+						manual: true,
+						mention_count: private.then_some(1),
+					});
+				}
+			}
+			// the Contacts menu: a friend's name here ("" for their own), blocking, removing
+			"rename_contact" => {
+				if let Some(user) = parse_id(&request["user"]) {
+					let name = request["name"].as_str().unwrap_or("").trim().to_owned();
+					let command = self.state.set_friend_nickname(user, name);
+					self.act(command, "They can't be renamed now. A name is at most 32 characters.");
+				}
+			}
+			"rename_group" => {
+				if let Some(channel) = parse_id(&request["channel"]) {
+					let name = request["name"].as_str().unwrap_or("").trim().to_owned();
+					let command = self.state.edit_group(channel, Some(name), Patch::Absent);
+					self.act(command, "This group can't be renamed now.");
+				}
+			}
+			"block" => {
+				if let Some(user) = parse_id(&request["user"]) {
+					let command = self.state.set_user_blocked(user, request["blocked"].as_bool().unwrap_or(true));
+					self.act(command, "That can't be done now. Try again in a moment.");
+				}
+			}
+			"remove_friend" => {
+				if let Some(user) = parse_id(&request["user"]) {
+					let command = self.state.remove_friend(user);
+					self.act(command, "They can't be removed now. Try again in a moment.");
+				}
+			}
 			// calls: {channel} — a direct or group conversation rings its people; a server's
 			// voice channel is joined
 			"call" => {
@@ -1626,17 +1927,70 @@ impl Core {
 			}
 			"answer" => {
 				if let Some(channel) = parse_id(&request["channel"]).or(self.state.voice.incoming) {
-					if let Some(command) = self.state.start_call(channel, false) {
+					// Discord holds one call at a time: another one ends first
+					let live = self
+						.state
+						.voice
+						.active
+						.as_ref()
+						.filter(|call| call.phase != client_core::voice::Phase::Failed)
+						.map(|call| (call.channel, call.request));
+					if let Some(from) = live {
+						if from.0 != channel {
+							// (the present call isn't given up for one that has gone or can't be joined)
+							let there = self.state.voice.incoming == Some(channel) || self.state.voice.has_dm_call(channel);
+							if !there || !self.state.can_call(channel) || self.state.call_full(channel).is_some() {
+								out(json!({"event": "call_failed", "message": "This call can't be answered now."}));
+								return;
+							}
+							if let Some(command) = self.state.leave_call() {
+								self.voice_command(command);
+							}
+							self.switching = Some((channel, from, std::time::Instant::now()));
+						}
+					} else if let Some(command) = self.state.start_call(channel, false) {
 						self.voice_command(command);
 					}
 				}
 			}
+			// a person's voice, for you only: {user, percent?: 0..200, muted?}. Taken up by the
+			// call at once; the window remembers it and sends it again at the next sign-in
+			"user_volume" => {
+				if let Some(user) = parse_id(&request["user"]) {
+					if let Some(percent) = request["percent"].as_u64() {
+						let mut volumes = self.messaging.voice_user_volume_overrides();
+						volumes.retain(|(other, _)| *other != user.0);
+						// (the voice engine has 64 places; the oldest goes)
+						if volumes.len() >= 64 {
+							volumes.remove(0);
+						}
+						if percent != 100 {
+							volumes.push((user.0, percent.min(200) as u16));
+						}
+						self.messaging.set_voice_user_volume_overrides(&volumes);
+					}
+					if let Some(muted) = request["muted"].as_bool() {
+						let mut silenced = self.messaging.voice_user_mutes().to_vec();
+						silenced.retain(|other| *other != user.0);
+						if silenced.len() >= 64 {
+							silenced.remove(0);
+						}
+						if muted {
+							silenced.push(user.0);
+						}
+						self.messaging.set_voice_user_mutes(&silenced);
+					}
+					self.ctx.request_repaint();
+				}
+			}
 			"decline" => {
+				self.switching = None;
 				if let Some(command) = self.state.decline_call() {
 					self.voice_command(command);
 				}
 			}
 			"hang_up" => {
+				self.switching = None;
 				if let Some(command) = self.state.leave_call() {
 					self.voice_command(command);
 				}
@@ -1822,6 +2176,11 @@ impl Core {
 
 	/// Everything the connection has to say, until its queues are empty.
 	fn drain(&mut self) {
+		if self.session.is_none() {
+			// signed out: the meter lets go of the microphone
+			self.meter = None;
+			return;
+		}
 		let Some(session) = self.session.as_mut() else { return };
 		let mut envelopes = Vec::new();
 		while let Ok(envelope) = session.connection.events.try_recv() {
@@ -1853,10 +2212,19 @@ impl Core {
 				}
 			}
 			translate(&envelope.event);
+			let arrived = match &envelope.event {
+				Event::Message(message) => {
+					Some((message.channel, message.id, self.state.mention_count(message.channel), message_json(&message)))
+				}
+				_ => None,
+			};
 			if let Some(failure) = self.voice.observe(&self.state, &mut envelope.event) {
 				failures.push(failure);
 			}
 			self.state.apply(envelope);
+			if let Some((channel, message, mentions, report)) = arrived {
+				self.report_message(channel, message, mentions, report);
+			}
 		}
 		for failure in failures {
 			if let Some(command) = self.voice.fail_or_rejoin(&mut self.state, failure) {
@@ -1867,6 +2235,7 @@ impl Core {
 		if let Some(command) = self.voice.poll(&self.voice_runtime, &mut self.state, &mut self.messaging, &self.ctx) {
 			self.voice_command(command);
 		}
+		self.finish_switch();
 		if std::mem::take(&mut self.voice.gateway_check) {
 			if let Some(session) = &self.session {
 				session.connection.reconnect();
@@ -1875,8 +2244,10 @@ impl Core {
 		self.report_call();
 		self.report_unread();
 		self.report_people();
+		self.report_friends();
 		self.report_privacy();
 		self.report_audio();
+		self.poll_meter();
 		self.report_members();
 		self.report_profile();
 		self.report_own();
@@ -1945,8 +2316,12 @@ fn main() {
 			last_call: String::new(),
 			last_unread: String::new(),
 			last_people: String::new(),
+			last_friends: String::new(),
 			last_privacy: String::new(),
 			last_audio: String::new(),
+			meter_wanted: false,
+			meter: None,
+			last_level: None,
 			captcha: None,
 			last_members: String::new(),
 			last_profile: String::new(),
@@ -1960,6 +2335,7 @@ fn main() {
 			last_stickers: String::new(),
 			stickers_wanted: false,
 			opening: None,
+			switching: None,
 		};
 
 		let mut lines = BufReader::new(tokio::io::stdin()).lines();

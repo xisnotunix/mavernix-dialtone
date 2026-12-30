@@ -41,7 +41,7 @@ Popup {
     x: Math.round((parent.width - width) / 2)
     y: 0
     width: asks ? 320 : 420
-    height: asks ? 116 : 124
+    height: asks ? 116 : Math.max(124, 50 + more.implicitHeight + 46)
     padding: 0
     closePolicy: Popup.CloseOnEscape
     enter: Transition { NumberAnimation { property: "y"; from: -sheet.height; to: 0; duration: 180; easing.type: Easing.OutQuad } }
@@ -57,6 +57,7 @@ Popup {
             color: "#1e1e1e"
         }
         Text {
+            id: more
             visible: !sheet.asks
             x: 20; y: 50
             width: parent.width - 40

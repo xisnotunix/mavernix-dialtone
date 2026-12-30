@@ -13,6 +13,8 @@
 #include <QUrl>
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QImage>
+#include <QMimeData>
 
 #include <QDir>
 #include <QFile>
@@ -197,6 +199,33 @@ void Core::placeLayer(QObject* window, int right, int top) const
 void Core::copy(const QString& text) const
 {
     QGuiApplication::clipboard()->setText(text);
+}
+
+QString Core::clipboardPicture()
+{
+    const QMimeData* held = QGuiApplication::clipboard()->mimeData();
+    if (held == nullptr || !held->hasImage() || !held->text().trimmed().isEmpty())
+        return {};
+    const QImage picture = qvariant_cast<QImage>(held->imageData());
+    if (picture.isNull())
+        return {};
+    if (!pictureFolder)
+        pictureFolder = std::make_unique<QTemporaryDir>();
+    if (!pictureFolder->isValid())
+    {
+        note("pasted picture: " + pictureFolder->errorString().toUtf8());
+        return {};
+    }
+    const QString path = pictureFolder->filePath(QStringLiteral("picture-%1.png")
+        .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-HHmmss-zzz"))));
+    return picture.save(path, "PNG") ? path : QString();
+}
+
+void Core::dropPicture(const QString& path)
+{
+    // only what clipboardPicture made
+    if (pictureFolder && QFileInfo(path).path() == pictureFolder->path())
+        QFile::remove(path);
 }
 
 QString Core::logPath() const

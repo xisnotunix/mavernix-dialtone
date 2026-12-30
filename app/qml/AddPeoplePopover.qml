@@ -30,7 +30,9 @@ Popup {
     }
     function add() {
         if (!chosen.length) return
-        if (conversation && conversation.kind === "group") core.send({ cmd: "group", channel: channel, users: chosen })
+        // a new conversation: with one person it is theirs, with more a group
+        if (conversation?.draft && chosen.length === 1) store.messagePerson(chosen[0])
+        else if (conversation && conversation.kind === "group" && !conversation.draft) core.send({ cmd: "group", channel: channel, users: chosen })
         else {
             store.awaitingGroup = true
             core.send({ cmd: "group", users: already.concat(chosen) })

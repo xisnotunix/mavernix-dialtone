@@ -64,7 +64,7 @@ Rectangle {
         if (last.localKind === "callEnded") return "Call, " + clock(last.seconds ?? 0)
         if (last.kind === 3) return "Call"
         const files = last.attachments ?? []
-        const what = last.text ? "“" + last.text.replace(/\s+/g, " ").slice(0, 80) + "”"
+        const what = last.text ? "“" + store.wordsOf(last.text).replace(/\s+/g, " ").slice(0, 80) + "”"
                    : files.length ? "Sent a file: " + files[0].filename
                    : ""
         // in a group, who wrote it

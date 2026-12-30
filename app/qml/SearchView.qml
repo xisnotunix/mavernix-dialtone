@@ -82,7 +82,7 @@ Rectangle {
                 width: parent.width - x - 14
                 wrapMode: Text.Wrap
                 textFormat: Text.StyledText
-                text: view.marked(modelData.text)
+                text: view.marked(view.store.wordsOf(modelData.text))
                 font.family: view.uiFont; font.pixelSize: 12; color: "#333"
             }
             MouseArea { anchors.fill: parent; onClicked: view.store.open(modelData.channel) }

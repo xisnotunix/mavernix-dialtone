@@ -6,8 +6,8 @@ A Discord client for Linux with the look of a 2013 Mac messenger: direct message
 group chats, voice and video calls, screen sharing. With KDE Connect and Bluetooth it also shows
 your phone's SMS and calls.
 
-> **Work in progress (0.2).** A personal project put out early: some of it is unfinished and things
-> break. See [State](#state-2026-12-28) before you install it.
+> **Work in progress (0.3).** A personal project put out early: some of it is unfinished and things
+> break. See [State](#state-2026-12-30) before you install it.
 
 **Not affiliated with, endorsed by or sponsored by Microsoft, Skype or Discord.** Skype is a
 trademark of Microsoft; Discord is a trademark of Discord Inc.
@@ -25,22 +25,28 @@ Everyone in these pictures is made up. The artwork in them is Skype 6.1's and be
 **Messages**
 - direct messages, group chats, and the text channels of your servers
 - send, reply, quote, edit and remove messages; send files, also by dropping them on the chat
+- mentioning people with `@` and channels with `#`, chosen from a list as you type
+- pasting a picture from the clipboard, with a caption
+- Discord's formatting: bold, italics, code, quotes, lists, links, spoilers
 - Skype's animated emoticons, which also stand in for ordinary emoji
-- reactions, link previews, searching in a conversation
+- reactions, link previews, pinned messages, finding and searching in a conversation
 - unread counts, "is typing", favourites, history
 - threads and forums: reading them, answering, starting a thread or a post
-- stickers others send (animated Lottie ones show as their name)
+- stickers: sending your servers' own, and seeing those others send (animated Lottie ones show as their name)
 
 **Calls**
 - voice calls: one to one, in groups, and in servers' voice channels
 - video and screen sharing with the computer's sound
+- a volume for each person, muting someone for yourself, turning the sound off
+- answering a second call, which ends the first
 - the incoming call panel, and a small call window while you are in another app
 - choice of microphone and speakers, noise suppression, and an echo test
 
 **People and servers**
 - contacts as pictures or as a list, and your own contact lists; adding friends and answering requests
 - profiles, editing your own, your status and mood
-- members of a server, joining one by invite
+- renaming, blocking and removing contacts
+- members of a server, joining one by invite, leaving one
 
 **Your phone** (optional)
 - calls through the computer over Bluetooth
@@ -49,16 +55,18 @@ Everyone in these pictures is made up. The artwork in them is Skype 6.1's and be
 **On the desktop**
 - sign-in by QR code or password, with two-step verification
 - menu bar icon, global menu, notifications, start at login
+- Do Not Disturb, conversations and servers muted in Discord, and settings for each conversation
+- no pop-ups while you share your screen
 - a sound, a notification or spoken words for each kind of event (Preferences › Notifications › Details)
 - Skype's name and icon instead of Dialtone's, if you prefer them
 
-**Not there yet:** holding a call or taking a second one, sending stickers. "Add Credit" does nothing.
+**Not there yet:** holding a call, push to talk, servers' own emoji, playing videos in the chat. "Add
+Credit" does nothing.
 
-## State (2026-12-28)
+## State (2026-12-30)
 
 Known problems:
 
-- Joining a voice call has sometimes hung on "Connecting".
 - The sign-in and call screens still show the Skype logo from your copy of it.
 - It is made for the [Mavernix](https://github.com/Mavernix/mavernix) desktop on Arch Linux and
   hasn't been tried elsewhere.
@@ -79,11 +87,12 @@ Download the package from [Releases](https://github.com/xisnotunix/mavernix-dial
 and the Skype image above, then run in the folder they are in:
 
 ```sh
-sudo pacman -U ./dialtone-0.2-1-x86_64.pkg.tar.zst
+sudo pacman -U ./dialtone-0.3-1-x86_64.pkg.tar.zst
 dialtone-setup Skype_6.1.0.2295.dmg
 ```
 
-The second command takes the pictures and sounds out of the image; it is needed once.
+The second command takes the pictures and sounds out of the image. Run it again when you update
+from an earlier version: a new one can need pictures the last one didn't take.
 
 ## Build
 

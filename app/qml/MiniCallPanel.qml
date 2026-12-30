@@ -22,7 +22,8 @@ Window {
         const c = store.conversation(call.channel)
         return c ? c.recipients[0] : null
     }
-    readonly property bool video: !!other && !!(call?.participants ?? []).find(p => p.user === other.id)?.video
+    readonly property var theirState: (call?.participants ?? []).find(p => p.user === other?.id)
+    readonly property bool video: !!other && !!theirState?.video
                                   && !!store.frames["camera-" + other.id]
 
     readonly property int gap: 16
@@ -46,7 +47,7 @@ Window {
         if (!store.callStarted || store.waitingForOthers(call)) return "Calling…"
         const seconds = Math.max(0, Math.floor((now - store.callStarted) / 1000))
         const two = n => (n < 10 ? "0" : "") + n
-        return two(Math.floor(seconds / 60)) + ":" + two(seconds % 60)
+        return (seconds >= 3600 ? Math.floor(seconds / 3600) + ":" : "") + two(Math.floor(seconds / 60) % 60) + ":" + two(seconds % 60)
     }
 
     HudPanel {
@@ -89,6 +90,24 @@ Window {
                 fillMode: panel.video ? Image.PreserveAspectFit : Image.PreserveAspectCrop
                 cache: false
             }
+            // their microphone off, or their sound too (as on the call's pictures)
+            Rectangle {
+                objectName: "miniMarks"
+                visible: !!panel.theirState?.muted || !!panel.theirState?.deafened
+                anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 4
+                width: miniMarks.width + 4; height: 22; radius: 4
+                color: "#c0000000"
+                Row {
+                    id: miniMarks
+                    anchors.centerIn: parent
+                    Item { width: 22; height: 22; Image { anchors.centerIn: parent; source: panel.store.image("CallSmallUnmute") } }
+                    Item {
+                        visible: !!panel.theirState?.deafened
+                        width: 24; height: 22
+                        Image { anchors.centerIn: parent; source: panel.store.extra("CallSmallDeafened") }
+                    }
+                }
+            }
             MouseArea { anchors.fill: parent; onClicked: { panel.store.page = "call"; panel.store.showMain() } }
         }
         Text {
@@ -103,18 +122,18 @@ Window {
             font.family: Theme.ui; font.pixelSize: 11; color: "#a9b9c6"
         }
         Row {
-            anchors.right: parent.right; anchors.rightMargin: 6
-            y: 19 + 126
-            spacing: 2
+            anchors.right: parent.right; anchors.rightMargin: 10
+            y: 19 + 130
+            // (the buttons of Skype's own call monitor, CallsMonitorView.nib: 24 x 24, 5 apart)
+            spacing: 5
             Image {
-                width: 30; height: 24; fillMode: Image.PreserveAspectFit
-                source: panel.store.image(panel.call?.muted ? "CallSmallUnmute" : "CallSmallMute")
-                MouseArea { anchors.fill: parent; onClicked: panel.store.setMuted(!(panel.call?.muted ?? false)) }
+                visible: !panel.call?.phone
+                source: panel.store.image((panel.store.micOff ? "CallMuteButtonOn" : "CallMuteButton") + (muteArea.pressed ? "Down" : ""))
+                MouseArea { id: muteArea; anchors.fill: parent; onClicked: panel.store.setMuted(!panel.store.micOff) }
             }
             Image {
-                width: 30; height: 24; fillMode: Image.PreserveAspectFit
-                source: panel.store.image("CallSmallHangup")
-                MouseArea { anchors.fill: parent; onClicked: panel.store.hangUp() }
+                source: panel.store.image("CallMonitorEndButton" + (endArea.pressed ? "Down" : ""))
+                MouseArea { id: endArea; anchors.fill: parent; onClicked: panel.store.hangUp() }
             }
         }
     }

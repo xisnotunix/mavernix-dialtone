@@ -40,7 +40,7 @@ Rectangle {
     // --- your mood
     Rectangle {
         id: picture
-        x: 14; y: 16
+        x: 14; y: 18
         width: 32; height: 32
         border.color: "#b9b9b9"
         Image {
@@ -51,9 +51,9 @@ Rectangle {
     }
     Rectangle {
         x: picture.x + picture.width + 9
-        y: 17
+        y: 18
         width: home.width - x - 18
-        height: 30
+        height: 32
         radius: 4
         border.color: moodField.activeFocus ? "#7aa2d6" : "#c6c6c6"
         TextInput {
@@ -82,15 +82,18 @@ Rectangle {
     }
 
     // --- the friends' moods
-    Text {
-        x: 15; y: 64
-        text: "⟳"
-        font.pixelSize: 16
-        color: "#9aa3ad"
+    Image {
+        objectName: "refresh"
+        x: 14; y: 70
+        source: home.store.extra("HomeRefresh")
+        // Discord tells of moods by itself, there is nothing to ask it: the times are counted
+        // anew and the list goes back to its newest
+        MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: { home.tick++; moods.positionViewAtBeginning() } }
     }
-    Rectangle { x: 14; y: 88; width: home.column; height: 1; color: "#e2e2e2" }
+    Rectangle { x: 14; y: 94; width: home.column; height: 1; color: "#ececec" }
     ListView {
-        x: 14; y: 96
+        id: moods
+        x: 14; y: 110
         width: home.column
         height: home.height - y - 10
         clip: true
@@ -101,7 +104,7 @@ Rectangle {
             id: entry
             required property var modelData
             width: ListView.view.width
-            height: 32 + 8 + mood.height + 18
+            height: mood.y + mood.height + 22
             Rectangle {
                 id: avatar
                 width: 32; height: 32
@@ -124,11 +127,10 @@ Rectangle {
                 anchors.right: parent.right
                 anchors.verticalCenter: avatar.verticalCenter
                 source: home.store.image("ContactsVideo")
-                opacity: 0.6
             }
             Text {
                 id: mood
-                y: 40
+                y: 43
                 width: parent.width
                 wrapMode: Text.Wrap
                 text: entry.modelData.mood
@@ -136,7 +138,7 @@ Rectangle {
                 color: "#1e1e1e"
             }
             Text {
-                y: mood.y + mood.height + 4
+                y: mood.y + mood.height + 8
                 text: { home.tick; return home.ago(entry.modelData.since) }
                 font.family: home.uiFont; font.pixelSize: 11
                 color: "#9a9a9a"
@@ -161,21 +163,21 @@ Rectangle {
     }
 
     // --- Skype's blue panel, where its advertisement was
-    Text {
-        anchors.right: panel.right
-        y: 62
-        text: "⚙"
-        font.pixelSize: 17
-        color: "#9aa3ad"
+    Image {
+        objectName: "settings"
+        // half of it past the panel's edge; Skype's cog, as large and as pale as it was there
+        x: panel.x + panel.width - 9; y: 68
+        width: 19; height: 19; mipmap: true; opacity: 0.5
+        source: home.store.image("NotificationSystemCog")
         MouseArea { anchors.fill: parent; anchors.margins: -4; onClicked: home.store.showPreferences() }
     }
     Rectangle {
         id: panel
         x: 14 + home.column + 22
-        y: 88
+        y: 89
         width: home.width - x - 18
         height: width * 0.84
-        color: "#cdeafb"
+        color: "#d6f4ff"
         // white clouds along the bottom, as on Skype's own panel
         Repeater {
             model: [[-0.08, 0.80, 0.42], [0.22, 0.86, 0.34], [0.48, 0.78, 0.48], [0.80, 0.84, 0.40]]

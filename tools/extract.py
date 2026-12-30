@@ -2,6 +2,7 @@
 """Takes the pictures, sounds and chat style the window needs out of Skype 6.1 for Mac:
 
     assets/images/   every picture of Resources (with @2x), as is
+    assets/login/    the pictures of its sign-in page
     assets/icons/    the .icns icons, as PNGs of each size
     assets/sounds/   the sounds (.m4a), plus .ogg copies Qt plays anywhere
     assets/fonts/    the fonts it shipped
@@ -37,6 +38,7 @@ def assets():
         shutil.copy2(path, images / path.name)
     for path in RES.glob("*.gif"):
         shutil.copy2(path, images / path.name)
+    copy_tree(RES / "WebLogin" / "images", PROJECT / "assets" / "login")
     copy_tree(RES / "Fonts", PROJECT / "assets" / "fonts")
     copy_tree(RES / "Sounds", PROJECT / "assets" / "sounds")
     copy_tree(RES / "ChatStyles" / "Panamericana.SkypeChatStyle" / "Contents" / "Resources", PROJECT / "chat-style")

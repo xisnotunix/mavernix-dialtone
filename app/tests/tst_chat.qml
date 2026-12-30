@@ -3,6 +3,7 @@
 import QtQuick
 import QtTest
 import "../qml"
+import "../qml/markdown.js" as Markdown
 
 Item {
     id: root
@@ -33,6 +34,7 @@ Item {
         property var reacted: null
         property int olderAsked: 0
         property string invited: ""
+        function wordsOf(text) { return text }
         signal messageAdded(string channel, var message)
         signal messageChanged(string channel, string id)
         signal historyLoaded(string channel, bool older)
@@ -88,7 +90,7 @@ Item {
         }
         function test_react() {
             fill([root.said(1, "2", "hi", 0, { reactions: [{ emoji: "👍", count: 1, me: false }] })])
-            mouseClick(chat, 95, 12 + 13 + 4 + 20 + 4 + 11)
+            mouseClick(chat, 95, 33 + 12 + 13 + 4 + 20 + 4 + 11)      // under the day's name
             compare(store.reacted, ["1", "👍", "", true])
         }
         function test_edit() {
@@ -123,6 +125,46 @@ Item {
             store.messages.c = older.concat(list); store.historyLoaded("c", true); wait(150)
             const now = chat.rowOf(mid); verify(row(now) !== null, "still in sight")
             fuzzyCompare(row(now).y - view.contentY, was, 30, "the place is kept")
+        }
+        // every place in the shown text has its letter to copy, whatever the formatting
+        function test_formatting() {
+            const all = ["**bold** *slant* __under__ ~~gone~~ `co*de* :)` :) end", "a\n> q1 **b**\n> q2\nb", "# Big\n## Less\n### Least\n-# small\ntext",
+                "- one\n  - two :)\n1. x\nlast", "x\n```js\nlet a = 1\n  b()\n```\ny ||hid :) <@2>||", "```\nonly\n```", "a\n\n> q\n\nb", ">>> all\nof it",
+                "[site](https://ex.com/a) and https://a.b/x_y_z_", "||a\nb||\n# ||c||", "\\*no\\* snake_case_name", "2 * 3 * 4"]
+            for (const edited of [false, true]) {
+                fill(all.map((t, i) => root.said(i + 1, "2", t, i * 10, { edited: edited })))
+                for (let i = 0; i < all.length; i++) {
+                    view.following = false; view.positionViewAtIndex(i, ListView.Center); view.forceLayout()
+                    tryVerify(() => row(i) !== null, 500, all[i])
+                    const w = row(i).words, copy = w.said.copy, there = w.getText(0, copy.length)
+                    if (!edited) compare(w.length, copy.length, all[i])
+                    for (let k = 0; k < copy.length; k++) {
+                        const c = there[k]
+                        if (c === "\u2028" || c === "\u2029" || c === "\n") compare(copy[k], "\n", all[i] + " @" + k)
+                        else if (c === "\ufffc") compare(copy[k], ":)", all[i] + " @" + k)
+                        else if (c === "•") compare(copy[k], "-")
+                        else compare(c === "\u00a0" ? " " : c, copy[k], all[i] + " @" + k)
+                    }
+                }
+            }
+            fill([root.said(1, "2", all[0], 0)])
+            chat.selectAll(); compare(chat.selectedText(), "bold slant under gone co*de* :) :) end")
+        }
+        function test_spoiler() {
+            fill([root.said(1, "2", "see ||https://discord.gg/abc|| and ||two||", 0, { embeds: [{ title: "Secret", url: "https://discord.gg/abc" }] }), root.said(2, "1", "answer", 9, { reply_to: "1" })])
+            store.invited = ""
+            compare(row(0).cards.length, 0)
+            const p = at(0, 10)
+            verify(row(0).words.coverAt(row(0).words.positionToRectangle(10).x, row(0).words.positionToRectangle(10).y + 8) === 0)
+            mouseClick(chat, p.x, p.y); compare(store.invited, "", "the first click only uncovers")
+            wait(30)
+            compare(row(0).cards.length, 1)
+            compare(row(0).words.spoilers.filter(s => s.covered).length, 1, "the other one stays")
+            const q = at(0, 10); mouseClick(chat, q.x, q.y); compare(store.invited, "abc")
+            compare(Markdown.plain("a ||secret|| **b**"), "a ▇▇▇ b")
+            const list = store.messages.c
+            chat.channel = ""; chat.channel = "c"; wait(50)
+            compare(row(0).words.spoilers.filter(s => s.covered).length, 2, "covered again")
         }
         function test_typing() {
             fill([root.said(1, "2", "a", 0)])

@@ -103,14 +103,29 @@ Window {
             fillMode: Image.PreserveAspectCrop
         }
         Text {
-            // (the nib's field is at 219; Cocoa sets the letters 2 higher than Qt)
-            x: 6; y: 218
+            // (where the letters stand in incoming-call.png)
+            x: 6; y: 219
             width: 206
             horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
             text: panel.call?.name ?? ""
+            // the Regular, as its width there says (76; the Bold is 82), which the Mac's smoothing
+            // makes this heavy on a dark ground: the faint outline stands in for that
             font.family: Theme.ui; font.pixelSize: 15
             color: "white"
+            style: Text.Outline; styleColor: "#30ffffff"
+        }
+        // a second call: Skype held the first; Discord can't, so it says what Answer does
+        Text {
+            objectName: "endsFirst"
+            visible: !!panel.store.activeCall && !panel.phoneCall && !(panel.call?.bluetooth && panel.store.activeCall.phone)
+            x: 6; y: 239
+            width: 206
+            horizontalAlignment: Text.AlignHCenter
+            elide: Text.ElideRight
+            text: "Answering ends your current call"
+            font.family: Theme.ui; font.pixelSize: 11
+            color: "#d8d8d8"
         }
         // Decline and Answer, as in IncomingCallMonitorView.nib: the hang-up and the phone
         Image {

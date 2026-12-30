@@ -5,6 +5,8 @@
 import QtQuick
 import QtMultimedia
 import QtCore
+import "markdown.js" as Markdown
+import "mentions.js" as Mentions
 
 QtObject {
     id: app
@@ -39,6 +41,13 @@ QtObject {
     property string myMood: ""
     // user id -> when their mood changed while signed in (ms); unknown for moods already set
     property var moodSince: ({})
+    // Skype: "In this mode you will not be notified about incoming calls or messages."
+    readonly property bool doNotDisturb: myStatus === "dnd"
+    onDoNotDisturbChanged: { ringForCall(); if (!incoming.call?.phone) showIncoming() }
+    // no pop-ups about other people: Do Not Disturb, or your screen is being shown to others
+    // (then it's what they'd see that matters: sounds go on, they have their own switches)
+    readonly property bool noPopups: doNotDisturb || (prefs.stopWhileSharing && sharing && !!activeCall)
+    onNoPopupsChanged: if (noPopups) notification.visible = false
     function setStatus(status) {
         myStatus = status
         core.send({ cmd: "presence", status: status })
@@ -59,14 +68,35 @@ QtObject {
     property var rooms: ({})
     // friend requests: [{user, incoming}]
     property var requests: []
+    property bool requestsKnown: false
     // Preferences: what the core says of the devices, and Discord's privacy settings
     property var audio: null
+    // the microphone's level (dB, null when it isn't listened to), while Preferences shows its meter
+    property var micLevel: null
     property var privacy: null
     function applyAudio() {
         core.send({ cmd: "audio", input: prefs.audioInput, output: prefs.audioOutput,
-                    input_percent: prefs.inputPercent, output_percent: prefs.outputPercent, profile: prefs.voiceProfile })
+                    input_percent: prefs.inputPercent, output_percent: prefs.outputPercent, profile: prefs.voiceProfile, camera: prefs.cameraDevice })
+    }
+    // a person's voice in a call, for you only (Discord keeps it on each device). The core says
+    // what holds now, for the people of the call; null while it can't do this
+    function volumeOf(user) {
+        const p = (activeCall?.participants ?? []).find(p => p.user === user)
+        return p && p.volume !== undefined && user !== me?.id ? { percent: p.volume, muted: !!p.silenced } : null
+    }
+    function setVolume(user, percent, muted) {
+        const kept = JSON.parse(prefs.userVolumes || "{}")
+        if (percent === 100 && !muted) delete kept[user]
+        else kept[user] = [percent, muted]
+        prefs.userVolumes = JSON.stringify(kept)
+        core.send({ cmd: "user_volume", user: user, percent: percent, muted: muted })
+    }
+    function applyVolumes() {
+        const kept = JSON.parse(prefs.userVolumes || "{}")
+        for (const user in kept) core.send({ cmd: "user_volume", user: user, percent: kept[user][0], muted: kept[user][1] })
     }
     // asked of the window by the menu bar: the open conversation's file dialog / Add People
+    signal pinsAsked()
     signal sendFileAsked()
     signal addPeopleAsked()
     signal addContactAsked()
@@ -108,15 +138,17 @@ QtObject {
         if (quitting) return
         quitting = true
         main.hide()
-        if (state === "ready") {
-            play("Logout")
+        const sound = goodbye()
+        if (sound !== "") {
+            play(sound)
             quitTimer.start()
         } else Qt.quit()
     }
+    function goodbye() { return state === "ready" ? eventSound("signOut") : "" }
     // it ends when the sound has played out; this only in case the sound never finishes
     readonly property Timer quitTimer: Timer { interval: 6000; onTriggered: Qt.quit() }
     function stepConversation(step) {
-        const list = conversations
+        const list = conversations.filter(c => !isCleared(c))
         if (!list.length) return
         const at = list.findIndex(c => c.id === openChannel)
         open(list[(at + step + list.length) % list.length].id)
@@ -155,16 +187,23 @@ QtObject {
         property string favorites: "[]"
     }
     Component.onCompleted: {
+        // not to be signed in by itself: the core forgets the session before it is asked to restore it
+        if (!prefs.autoSignIn) core.send({ cmd: "logout" })
         try { favorites = JSON.parse(kept.favorites) } catch (error) { favorites = [] }
         try { lists = JSON.parse(prefs.contactLists) } catch (error) { lists = [] }
         try { eventChanges = JSON.parse(prefs.eventSettings) } catch (error) { eventChanges = {} }
+        try { notifyRules = JSON.parse(prefs.notifyRules) } catch (error) { notifyRules = {} }
+        try { cleared = JSON.parse(prefs.clearedRecent) } catch (error) { cleared = {} }
     }
+    // (and as it ends, so nothing is left behind until then)
+    Component.onDestruction: if (!prefs.autoSignIn) core.send({ cmd: "logout" })
     // Preferences › Notifications, kept between runs
     readonly property Settings prefs: Settings {
         category: "notifications"
         property bool notifyVisual: true
         property string notifyUsing: "builtin"      // or "center"
-        property string notifyPosition: "topRight"  // or "bottomRight"
+        property string notifyPosition: "topRight"  // or "topLeft", "bottomLeft", "bottomRight"
+        property bool stopWhileSharing: true        // no pop-ups while your screen is shared
         property bool soundCalls: true
         property bool soundMessages: true
         property bool soundAvailability: false
@@ -172,13 +211,17 @@ QtObject {
         property string eventSettings: "{}"
         // the user's own contact lists, as JSON [{name, members: [user id]}]
         property string contactLists: "[]"
+        // when moods were seen to change, as JSON {user id: [the mood's MD5, ms]}: Discord doesn't tell
+        property string moodTimes: "{}"
         // Messaging: emoticons drawn as pictures, members' names in their role's colour
         property bool showEmoticons: true
         property bool animateEmoticons: true
         property bool roleColors: true
         property bool sendWithEnter: true
         property bool contactsGrid: true
+        property string contactsSort: "name"        // the list's column, "-" before it: reversed
         // General
+        property bool autoSignIn: true              // the sign-in window's check box
         property bool keepInMenuBar: true
         property bool showInMenuBar: true
         property bool openHomeOnStart: false
@@ -190,39 +233,47 @@ QtObject {
         property bool miniCall: true                // the small call panel while Skype is in the background
         // Messaging
         property bool inlineImages: true
+        property int chatTextSize: 13               // View › Make Text Bigger, one of textSizes
+        // Conversations: Notification Settings and what Clear Recent hid, as JSON by channel
+        property string notifyRules: "{}"
+        property string clearedRecent: "{}"
         // Audio/Video: the devices chosen ("" the system's own), levels, voice processing
         property string audioInput: ""
         property string audioOutput: ""
         property int inputPercent: 100
         property int outputPercent: 100
         property string voiceProfile: "VoiceIsolation"
+        property string userVolumes: "{}"           // people's own volumes in calls: id -> [percent, muted]
+        property string cameraDevice: ""
         // Privacy (Discord's own settings go through the core)
         property bool sendTyping: true
         property bool sendReadReceipts: true
     }
     // --- Notifications › Details: the events (Skype's, those that happen here), their sounds,
-    // the words spoken; "visual" where a built-in notification can show it
+    // the words spoken; "theirs" what others do (Do Not Disturb silences it); "visual" where a built-in notification can show it
     readonly property var events: [
         { id: "signIn", title: "When I Sign In", sound: "Login", says: "You have signed in." },
         { id: "signOut", title: "When I Sign Out", sound: "Logout", says: "You have signed out." },
         "-",
-        { id: "available", title: "Contact Becomes Available", sound: "Contact Available", kind: "soundAvailability", says: "@ is available.", visual: false },
-        { id: "unavailable", title: "Contact Becomes Unavailable", sound: "Contact Unavailable", kind: "soundAvailability", says: "@ is unavailable.", visual: false },
+        { id: "available", theirs: true, title: "Contact Becomes Available", sound: "Contact Available", kind: "soundAvailability", says: "@ is available.", visual: false },
+        { id: "unavailable", theirs: true, title: "Contact Becomes Unavailable", sound: "Contact Unavailable", kind: "soundAvailability", says: "@ is unavailable.", visual: false },
         "-",
-        { id: "incomingCall", title: "Incoming Call", sound: "Incoming Call", kind: "soundCalls", says: "Call from @.", repeats: true },
-        { id: "callWaiting", title: "Incoming Call – Call Waiting", sound: "Call Waiting", kind: "soundCalls", says: "Call from @." },
-        { id: "connecting", title: "Call Connecting", sound: "Connection", kind: "soundCalls", says: "Connecting.", play: false },
+        { id: "incomingCall", theirs: true, title: "Incoming Call", sound: "Incoming Call", kind: "soundCalls", says: "Call from @.", repeats: true },
+        { id: "callWaiting", theirs: true, title: "Incoming Call – Call Waiting", sound: "Call Waiting", kind: "soundCalls", says: "Call from @.", repeats: true },
+        { id: "connecting", title: "Call Connecting", sound: "Touch Tone Dial Up", kind: "soundCalls", says: "Connecting." },
         { id: "outgoingCall", title: "Outgoing Call", sound: "Outgoing Call", kind: "soundCalls", says: "Calling @.", repeats: true },
         { id: "hangUp", title: "Hang Up", sound: "Hangup", kind: "soundCalls", says: "Call ended." },
         { id: "remoteHangUp", title: "Remote Party Hung Up", sound: "Remote Hangup", kind: "soundCalls", says: "@ has hung up." },
+        { id: "holdCall", title: "Hold Call", sound: "Hold Call", kind: "soundCalls", says: "Hold call." },
+        { id: "resumeCall", title: "Resume Call", sound: "Resume Call", kind: "soundCalls", says: "Resume call." },
         "-",
-        { id: "firstMessage", title: "First Message Received", sound: "First Message Received", kind: "soundMessages", says: "Message from @.", visual: true },
-        { id: "message", title: "Message Received", sound: "Message Received", kind: "soundMessages", says: "Message from @.", visual: true },
+        { id: "firstMessage", theirs: true, title: "First Message Received", sound: "First Message Received", kind: "soundMessages", says: "Message from @.", visual: true },
+        { id: "message", theirs: true, title: "Message Received", sound: "Message Received", kind: "soundMessages", says: "Message from @.", visual: true },
         { id: "messageSent", title: "Message Sent", sound: "Message Sent", kind: "soundMessages", says: "Message sent." },
         "-",
-        { id: "request", title: "Contact Request Received", sound: "Authorisation Request Received", says: "Contact request from @.", visual: true },
+        { id: "request", theirs: true, title: "Contact Request Received", sound: "Authorisation Request Received", says: "Contact request from @.", visual: true },
         "-",
-        { id: "fileIncoming", title: "Incoming File Transfer", sound: "Incoming File Transfer", kind: "soundMessages", says: "@ has sent a file.", visual: true },
+        { id: "fileIncoming", theirs: true, title: "Incoming File Transfer", sound: "Incoming File Transfer", kind: "soundMessages", says: "@ has sent a file.", visual: true },
         { id: "fileDone", title: "File Transfer Completed", sound: "File Transfer Complete", says: "File sent." },
         { id: "fileFailed", title: "File Transfer Failed", sound: "File Transfer Failed", says: "The file was not sent." }
     ]
@@ -230,23 +281,42 @@ QtObject {
     // an event as it stands: {id, title, play, sound, repeat, bounce, bounceRepeat, speak, says, visual}
     function eventState(id) {
         const plain = events.find(e => e.id === id)
-        return Object.assign({ play: true, repeat: !!plain.repeats, bounce: false, bounceRepeat: false, speak: false, visual: false },
+        const state = Object.assign({ play: true, repeat: !!plain.repeats, bounce: false, bounceRepeat: false, speak: false, visual: false },
                              plain, { showable: plain.visual !== undefined, group: plain.kind ?? "" }, eventChanges[id] ?? {})
+        // (Overview turns whole kinds off)
+        if (plain.kind && !prefs[plain.kind]) state.play = false
+        return state
     }
     function changeEvent(id, change) {
         const next = Object.assign({}, eventChanges)
+        // one sound turned on in a kind that was off: that one alone
+        const kind = events.find(e => e.id === id).kind
+        if (change.play && kind && !prefs[kind]) {
+            for (const e of events) if (e.kind === kind) next[e.id] = Object.assign({}, next[e.id] ?? {}, { play: false })
+            prefs[kind] = true
+        }
         next[id] = Object.assign({}, next[id] ?? {}, change)
         eventChanges = next
         prefs.eventSettings = JSON.stringify(next)
     }
-    // the sound an event makes now, "" for none (Overview turns whole kinds off)
+    // Overview's check box for a kind of sound: on, off, or only some of its events ("–")
+    function soundsOf(kind) {
+        const on = events.filter(e => e.kind === kind && eventState(e.id).play).length
+        return !on ? Qt.Unchecked : on === events.filter(e => e.kind === kind).length ? Qt.Checked : Qt.PartiallyChecked
+    }
+    function setSounds(kind, on) {
+        prefs[kind] = on
+        if (on) for (const e of events) if (e.kind === kind && !eventState(e.id).play) changeEvent(e.id, { play: true })
+    }
+    // the sound an event makes now, "" for none
     function eventSound(id) {
         const e = eventState(id)
-        return e.play && (e.group === "" || prefs[e.group]) ? e.sound : ""
+        return e.play ? e.sound : ""
     }
     // an event happens: its sound (unless it rings), the Dock's icon, the words
     function happened(id, who, quiet) {
         const e = eventState(id)
+        if (doNotDisturb && e.theirs) return
         const sound = eventSound(id)
         if (sound !== "" && !quiet) play(sound)
         if (e.bounce && !main.active) main.alert(e.bounceRepeat ? 0 : 3000)
@@ -266,7 +336,7 @@ QtObject {
     }
     // a built-in notification (or the Notification Center's) about someone
     function showNews(user, text, channel) {
-        if (!prefs.notifyVisual) return
+        if (!prefs.notifyVisual || noPopups) return
         if (prefs.notifyUsing === "center") { core.notify(user.name, text, app.appIcon); return }
         notification.corner = prefs.notifyPosition
         notification.show({ channel: channel ?? "", name: user.name, text: text, avatar: user.avatar })
@@ -281,6 +351,182 @@ QtObject {
     function toggleInList(index, user) {
         keepLists(lists.map((l, i) => i !== index ? l
             : { name: l.name, members: l.members.includes(user) ? l.members.filter(m => m !== user) : l.members.concat([user]) }))
+    }
+
+    // --- what Skype's menus do (AppMenuBar)
+    // what the running core can do that earlier ones couldn't: "unread", "rename_contact", "rename_group",
+    // "block", "remove_friend", "pins", "leave_server"; the menu items that need them show only then
+    property var features: []
+    // asked of the main window: its sheets
+    signal confirmAsked(string label, string detail, string okText, var done)
+    signal textAsked(string label, string text, string okText, var done)
+    signal sheetAsked(string name)
+    signal searchAsked()
+    // the small windows (Find, Edit Mood Message, Contacts Monitor), made when first opened
+    property var windows: ({})
+    function openWindow(name) {
+        if (!windows[name]) windows[name] = Qt.createComponent(name + ".qml").createObject(app, { store: app })
+        windows[name].show()
+        windows[name].raise()
+        windows[name].requestActivate()
+    }
+    // the core is asked for something that may fail: then it is told (action_failed)
+    property bool actionAsked: false
+    function act(command) { actionAsked = true; core.send(command) }
+
+    // File: a conversation nobody is in yet (reference/19): "Untitled", until people are added
+    readonly property string draftId: "draft"
+    property bool drafting: false
+    function newConversation() {
+        drafting = true
+        open(draftId)
+        showMain()
+        Qt.callLater(addPeopleAsked)
+    }
+
+    // View: the chat's text, in Safari's steps of a fifth
+    readonly property var textSizes: [9, 11, 13, 15, 18, 22]
+    function stepTextSize(step) {
+        const at = Math.max(0, textSizes.indexOf(prefs.chatTextSize)) + step
+        if (at >= 0 && at < textSizes.length) prefs.chatTextSize = textSizes[at]
+    }
+
+    // Edit › Find, in the open conversation's loaded messages; step 1 is the next one, -1 the one before
+    property string findText: ""
+    property string findSaid: ""
+    signal findAsked(string text, int step)
+    signal selectionAsked(bool jump)        // scrolled to, or taken as the words to find
+    function find(step) {
+        if (findText === "") { openWindow("FindWindow"); return }
+        findSaid = page === "conversation" && conversation(openChannel) ? "" : "Nowhere to search"
+        if (findSaid === "") findAsked(findText, step)
+    }
+
+    // Conversations: the speakers' volume, as in Preferences › Audio/Video
+    function changeVolume(by) {
+        prefs.outputPercent = Math.max(0, Math.min(200, prefs.outputPercent + by))
+        applyAudio()
+    }
+    // Notification Settings: channel -> {when: "all" | "mentions" | "none", words, read}
+    property var notifyRules: ({})
+    function isPrivate(channel) {
+        return conversations.some(c => c.id === channel) || channel === echoId || channel.startsWith("sms") || channel.startsWith("tel:")
+    }
+    // (on a server only what names you, unless set otherwise)
+    function notificationsFor(channel) { return notifyRules[channel]?.when ?? (isPrivate(channel) ? "all" : "mentions") }
+    function setNotifyRule(channel, rule) {
+        notifyRules = Object.assign({}, notifyRules, { [channel]: rule })
+        prefs.notifyRules = JSON.stringify(notifyRules)
+    }
+    function wantsNews(message) {
+        const when = notificationsFor(message.channel)
+        if (when !== "mentions") return when === "all"
+        // (on a server the core knows better: your roles, and "suppress @everyone")
+        if (message.named ?? (!!me && (message.mentions ?? []).includes(me.id) || message.mention_everyone === true)) return true
+        const words = (notifyRules[message.channel]?.words ?? "").toLowerCase().split(/\s+/).filter(w => w !== "")
+        const said = words.length ? (message.text ?? "").toLowerCase().split(/[\s.,;:!?()\[\]{}"'“”«»*_~`|<>\/\\-]+/) : []
+        return words.some(w => said.includes(w))
+    }
+    // Clear Recent: hidden from the sidebar (never on Discord) until opened or written in again
+    property var cleared: ({})
+    function isCleared(conversation) { return cleared[conversation.id] >= (conversation.last_time ?? 0) && !unread[conversation.id] }
+    function keepCleared(next) { cleared = next; prefs.clearedRecent = JSON.stringify(next) }
+    function clearRecent() {
+        const next = Object.assign({}, cleared)
+        for (const c of conversations) if (!isFavorite(c.id) && !unread[c.id]) next[c.id] = Date.now()
+        keepCleared(next)
+        if (page === "conversation" && openChannel in next) page = "contacts"
+    }
+    function askClearRecent() {
+        confirmAsked("Clear all recent conversations?", "Clearing recent conversations removes them from the sidebar, but keeps their message history. "
+                     + "They stay in History, and come back when opened or when someone writes.", "Clear Recent", clearRecent)
+    }
+    function recall(channel) {
+        if (!(channel in cleared)) return
+        const next = Object.assign({}, cleared)
+        delete next[channel]
+        keepCleared(next)
+    }
+    // Mark as Unread: the open conversation keeps its count until it's opened again
+    property string keptUnread: ""
+    function markUnread(channel) {
+        const said = (messages[channel] ?? []).filter(m => /^[0-9]+$/.test(String(m.id)))
+        const last = said.filter(m => m.author.id !== me?.id).pop() ?? said.pop()
+        const id = last?.id ?? conversation(channel)?.last_message
+        if (!id) return
+        keptUnread = channel
+        act({ cmd: "unread", channel: channel, message: id })
+    }
+    // the conversations, not the servers; a few a second, so that the core's queue takes them all
+    readonly property var unreadConversations: conversations.filter(c => unread[c.id] || discordUnread[c.id]).map(c => c.id)
+    function readNow(channel) {
+        if (keptUnread === channel) keptUnread = ""
+        const next = Object.assign({}, unread)
+        delete next[channel]
+        unread = next
+        markRead(channel, true)
+    }
+    property var toRead: []
+    function markAllRead() { toRead = unreadConversations; unread = ({}); keptUnread = ""; readTimer.start() }
+    readonly property Timer readTimer: Timer {
+        interval: 200; repeat: true; triggeredOnStart: true
+        onTriggered: {
+            if (!app.toRead.length) { stop(); return }
+            app.markRead(app.toRead[0], true)
+            app.toRead = app.toRead.slice(1)
+        }
+    }
+
+    // Contacts: who its items are about: the open conversation's person, or the profile's
+    readonly property var subject: {
+        const c = page === "conversation" ? conversation(openChannel) : null
+        const id = page === "profile" ? profileUser : c && c.kind === "direct" && !c.echo && !c.sms ? (c.recipients[0]?.id ?? "") : ""
+        return id !== "" && id !== me?.id ? person(id) : null
+    }
+    property var blocked: []            // the people you blocked, as the core tells them
+    function isBlocked(user) { return blocked.some(b => b.id === user) }
+    function isFriend(user) { return friends.some(f => f.id === user) }
+    function block(user, on) { act({ cmd: "block", user: user, blocked: on }) }
+    function askBlock(user) {
+        confirmAsked("Are you sure you want to block " + user.name + "?",
+                     user.name + " will be blocked in your contacts and won’t be able to contact you.", "Block", () => block(user.id, true))
+    }
+    function askRemove(user) {
+        confirmAsked("Are you sure you want to remove " + user.name + " from your contacts?",
+                     "This will permanently remove " + user.name + " from your contacts.", "Remove", () => act({ cmd: "remove_friend", user: user.id }))
+    }
+    function askLeave(conversation) {
+        confirmAsked("Are you sure you want to leave “" + title(conversation) + "”?", "This action cannot be undone.", "Leave",
+                     () => core.send({ cmd: "leave_group", channel: conversation.id }))
+    }
+    function askRename(user) {
+        textAsked("Rename “" + user.name + "”:", user.name, "Rename",
+                  name => act({ cmd: "rename_contact", user: user.id, name: name === (user.realName ?? user.name) ? "" : name }))
+    }
+    function askRenameGroup(conversation) {
+        textAsked("Rename “" + title(conversation) + "”:", title(conversation), "Rename",
+                  // (left as it is: a group without a name shows its people's, and Discord tells everyone of a new one)
+                  name => { if (name !== title(conversation)) act({ cmd: "rename_group", channel: conversation.id, name: name }) })
+    }
+    // the names you gave your contacts, user id -> name: shown everywhere but on servers, as Discord does
+    property var nicknames: ({})
+    function renamed(user) {
+        const real = user.realName ?? user.name, name = nicknames[user.id] ?? real
+        return name === user.name ? user : Object.assign({}, user, { name: name, realName: real })
+    }
+    function renamedIn(list) {
+        return list.map(c => c.recipients.some(r => renamed(r) !== r) ? Object.assign({}, c, { recipients: c.recipients.map(r => renamed(r)) }) : c)
+    }
+    function takeNames(names) {
+        if (JSON.stringify(names) === JSON.stringify(nicknames)) return
+        nicknames = names
+        conversations = renamedIn(conversations)
+        for (const channel in messages) {
+            if (serverChannels[channel]) continue
+            for (const m of messages[channel]) if (m.author) m.author = renamed(m.author)
+            messageChanged(channel, "")
+        }
+        messagesRevision++
     }
 
     // --- one person, from their menus
@@ -336,6 +582,8 @@ QtObject {
     // the call this device is in: {channel, phase, muted, deafened, participants, connected_ms, error}
     property var activeCall: null
     property string incomingChannel: ""
+    // that call is from a conversation muted in Discord: shown, but it doesn't ring
+    property bool incomingQuiet: false
     property var speaking: []
     // the call's pictures: "camera-<user>", "stream-<user>", "self-self" -> a file url that
     // changes with every new picture; and whether your screen is shared
@@ -355,12 +603,16 @@ QtObject {
     function person(id) {
         if (id === echoId) return echo
         if (String(id).startsWith("tel:")) return { id: id, name: smsName(String(id).slice(4)), avatar: null }
-        if (profileData && profileData.user && profileData.user.id === id) return profileData.user
+        if (profileData && profileData.user && profileData.user.id === id) return renamed(profileData.user)
         const member = (members?.rows ?? []).find(r => r.user && r.user.id === id)
         if (member) return member.user
         if (me && me.id === id) return me
         for (const c of conversations) for (const r of c.recipients) if (r.id === id) return r
-        return friends.find(f => f.id === id) ?? { id: id, name: "Someone", avatar: null }
+        const friend = friends.find(f => f.id === id)
+        if (friend) return friend
+        // someone who only wrote in the open channel
+        const said = (messages[openChannel] ?? []).find(m => m.author?.id === id)
+        return said ? said.author : { id: id, name: "Someone", avatar: null }
     }
     function signOut() {
         if (activeCall) hangUp()
@@ -391,7 +643,7 @@ QtObject {
     function startEcho() {
         if (activeCall) return
         open(echoId)
-        callReport({ incoming: null, active: echoCall, speaking: [] })
+        callReport({ incoming: incomingChannel, active: echoCall, speaking: [] })
         echoStep("greeting")
     }
     function echoStep(phase) {
@@ -406,7 +658,7 @@ QtObject {
         echoPhase = ""
         echoVoice.stop()
         core.echoStop()
-        callReport({ incoming: null, active: null, speaking: [] })
+        callReport({ incoming: incomingChannel, active: null, speaking: [] })
         if (finished)
             echoSay(echoLoudest > 0.05 ? "Your microphone works: I heard you." : "I didn't hear anything. Check your microphone in Preferences › Audio/Video.")
     }
@@ -444,8 +696,29 @@ QtObject {
             if (app.echoPhase === "recording") app.speaking = level > 0.08 ? [app.me?.id ?? ""] : []
         }
     }
-    function setMuted(muted) { core.send({ cmd: "mute", muted: muted, deafened: false }) }
-    function answer() { core.send({ cmd: "answer", channel: incomingChannel }) }
+    // the microphone, and everyone's sound. Deafened, you aren't heard either, and turning the
+    // microphone on brings the sound back, as in Discord
+    readonly property bool micOff: !!activeCall && (activeCall.muted || !!activeCall.deafened)
+    function setMuted(muted) { core.send({ cmd: "mute", muted: muted, deafened: muted && !!activeCall?.deafened }) }
+    function setDeafened(deafened) { core.send({ cmd: "mute", muted: !!activeCall?.muted, deafened: deafened }) }
+    // Discord holds one call at a time, so a second one is answered by ending the first. The
+    // core does that itself (once the first has let go of the devices) when it says "switches";
+    // Echo's call and the phone's are the window's own to end
+    property bool coreSwitches: false
+    readonly property bool canAnswer: incomingChannel !== "" && (!activeCall || !!activeCall.phone || echoPhase !== "" || coreSwitches)
+    // the call being answered while the first one ends: it rings no more
+    property string answering: ""
+    readonly property Timer answerTimer: Timer { interval: 13000; onTriggered: { app.answering = ""; app.showIncoming(); app.ringForCall() } }
+    function answer() {
+        const channel = incomingChannel
+        if (!canAnswer) return
+        answering = channel
+        answerTimer.restart()
+        if (activeCall && (activeCall.phone || echoPhase !== "")) hangUp()
+        core.send({ cmd: "answer", channel: channel })
+        showIncoming()
+        ringForCall()
+    }
     function decline() { core.send({ cmd: "decline" }) }
 
     // the ringing sounds: Skype's own, looped while they last
@@ -462,10 +735,10 @@ QtObject {
     }
     function ringWith(name) {
         // "Incoming Call" and "Outgoing Call": as Notifications › Details has them
-        const id = name === "Incoming Call" ? "incomingCall" : name === "Outgoing Call" ? "outgoingCall" : ""
+        const id = name === "Incoming Call" ? "incomingCall" : name === "Outgoing Call" ? "outgoingCall" : name === "Call Waiting" ? "callWaiting" : ""
         if (name !== ringing) {
             ringing = name
-            if (id !== "") happened(id, id === "incomingCall" ? (incoming.call?.name ?? callerOf(incomingChannel)?.name) : title(conversation(activeCall?.channel ?? "")), true)
+            if (id !== "") happened(id, id !== "outgoingCall" ? (incoming.call?.name ?? callerOf(incomingChannel)?.name) : title(conversation(activeCall?.channel ?? "")), true)
         }
         const chosen = id !== "" ? eventSound(id) : ""
         ring.loops = id !== "" && eventState(id).repeat ? MediaPlayer.Infinite : 1
@@ -475,19 +748,45 @@ QtObject {
         ring.source = source
         if (source !== "") ring.play()
     }
-    property bool wasAnswered: false
-    property string waitingCall: ""
+    // the dialling tones are heard out before the ring (they last this long; silence follows them)
+    readonly property Timer dialTones: Timer { interval: 1300; onTriggered: app.ringForCall() }
+    // what rings: an incoming call, or another one while you are in one; or our call, for as
+    // long as Discord rings the people called
+    function showIncoming() {
+        // (a call on the phone keeps its panel)
+        if (incomingChannel === "" && incoming.call?.phone) return
+        incoming.call = canAnswer && incomingChannel !== answering && prefs.incomingPanel && !doNotDisturb ? callerOf(incomingChannel) : null
+    }
+    function ringForCall() {
+        if (incoming.call?.phone && incomingChannel === "") return
+        if (incomingChannel !== "" && incomingChannel !== answering && !doNotDisturb && !incomingQuiet) ringWith(activeCall ? "Call Waiting" : "Incoming Call")
+        else if (activeCall?.ringing && waitingForOthers(activeCall) && prefs.ringback) {
+            if (!dialTones.running) ringWith("Outgoing Call")
+        } else ringWith("")
+    }
     function callReport(event) {
+        incomingQuiet = event.incoming_quiet === true
         // Discord's reports don't end the Echo call or the phone's
         if ((echoPhase !== "" && event.active !== echoCall || phoneCallOn && !(event.active?.phone)) && !event.active) {
             incomingChannel = event.incoming ?? ""
+            coreSwitches = event.switches ?? coreSwitches
+            showIncoming()
+            ringForCall()
             return
         }
+        const answered = !!event.active && [incomingChannel, answering].includes(event.active.channel)
+        // one call straight after another: the first ends, then the second begins (moved to
+        // another voice channel of the same server, it's one call that goes on)
+        if (activeCall && event.active && activeCall.channel !== event.active.channel
+            && !(event.active.guild && activeCall.guild === event.active.guild))
+            callReport({ incoming: null, active: null, speaking: [] })
         const before = activeCall
         incomingChannel = event.incoming ?? ""
         speaking = event.speaking ?? []
         sharing = event.sharing ?? false
         shareStatus = event.share_status ?? ""
+        coreSwitches = event.switches ?? coreSwitches
+        if (event.active?.channel === answering || answering !== incomingChannel) { answering = ""; answerTimer.stop() }
         activeCall = event.active ?? null
         if (activeCall && !before) {
             callStarted = Date.now()
@@ -514,22 +813,22 @@ QtObject {
             callStarted = 0
             if (page === "call") page = "conversation"
         }
-        if (activeCall && !before && !activeCall.guild) happened("connecting", "", waitingForOthers(activeCall))
+        if (activeCall && !before && !activeCall.phone && !answered && waitingForOthers(activeCall)) {
+            happened("connecting")
+            if (eventSound("connecting") !== "") dialTones.restart()
+        }
+        if (!activeCall) dialTones.stop()
         if (activeCall?.phase === "Connected" && cameraWanted) { cameraWanted = false; setCamera(true) }
-        // the others gone from a call that was answered: they hung up (and it doesn't ring them again)
-        const leftAlone = !!before && !!activeCall && !activeCall.phone && !waitingForOthers(before) && waitingForOthers(activeCall)
-        if (leftAlone) happened("remoteHangUp", title(conversation(activeCall.channel)))
-        if (!activeCall || !waitingForOthers(activeCall)) wasAnswered = !!activeCall
-        // a call while you are in one
-        if (incomingChannel !== "" && activeCall && incomingChannel !== waitingCall) happened("callWaiting", callerOf(incomingChannel)?.name)
-        waitingCall = activeCall ? incomingChannel : ""
-        // what rings: an incoming call; or our call while it waits for an answer
-        if (incomingChannel !== "" && !activeCall) ringWith("Incoming Call")
-        else if (activeCall && !activeCall.phone && waitingForOthers(activeCall) && !wasAnswered && prefs.ringback) ringWith("Outgoing Call")
-        else ringWith("")
-        incoming.call = incomingChannel !== "" && !activeCall && prefs.incomingPanel ? callerOf(incomingChannel) : null
+        // someone gone from a call that goes on: they hung up, in a group too (a call that failed
+        // loses everyone at once, that isn't them leaving)
+        const goesOn = !!before && !!activeCall && before.channel === activeCall.channel && !activeCall.phone
+            && activeCall.phase !== "Failed" && !activeCall.error
+        const gone = goesOn ? before.participants.filter(p => p.user !== me?.id && !activeCall.participants.some(q => q.user === p.user)) : []
+        if (gone.length) happened("remoteHangUp", person(gone[0].user).name)
+        showIncoming()
+        ringForCall()
         // Preferences › Calls: answered on its own after a moment
-        if (incomingChannel !== "" && !activeCall && prefs.autoAnswer) autoAnswer.restart()
+        if (incomingChannel !== "" && answering === "" && !activeCall && prefs.autoAnswer && !doNotDisturb && !incomingQuiet) autoAnswer.restart()
         else autoAnswer.stop()
     }
     // our call, before anyone else has joined it (a server's voice channel doesn't ring)
@@ -546,13 +845,14 @@ QtObject {
 
     // a message from someone else, while Skype is behind or the conversation not open
     function notifyMessage(message) {
-        if (!prefs.notifyVisual) return
-        if (main.active && page === "conversation" && openChannel === message.channel) return
+        if (!prefs.notifyVisual || noPopups) return
+        if (onScreen === message.channel) return
         const conversation = conversations.find(c => c.id === message.channel)
         const place = serverChannels[message.channel]
         const name = conversation && conversation.kind === "group" ? message.author.name + " in " + title(conversation)
             : place ? message.author.name + " in " + (place.parent ? "" : "#") + place.channel.name : message.author.name
-        const text = message.text || ((message.attachments ?? []).length ? "Sent a file" : "")
+        const text = wordsOf(message.text) || message.system
+            || ((message.attachments ?? []).length ? "Sent a file" : (message.stickers ?? []).length ? "Sent a sticker" : "Sent a message")
         if (prefs.notifyUsing === "center") {
             core.notify(name, text, app.appIcon)
         } else {
@@ -618,11 +918,12 @@ QtObject {
             // over Bluetooth the call shows itself, and can be answered: KDE Connect only adds noise
             if (phone.bluetooth) return
             if (ringing) {
+                if (app.doNotDisturb) return
                 app.ringWith("Incoming Call")
                 incoming.call = { phone: true, number: number, name: who + "  (phone)", avatar: null }
             } else {
                 if (incoming.call?.phone && !incoming.call?.bluetooth) { incoming.call = null; app.ringWith("") }
-                if (event === "missedCall") core.notify("Missed call", who + " called your phone.", "")
+                if (event === "missedCall" && !app.noPopups) core.notify("Missed call", who + " called your phone.", "")
             }
         }
     }
@@ -631,7 +932,7 @@ QtObject {
     property var lastPhoneCall: ({})
     function phoneCallObject(c) {
         const active = c.state === "active" || c.state === "held"
-        return { channel: "tel:" + (c.number || "unknown"), guild: null, phone: true, muted: false, deafened: false, camera: false,
+        return { channel: "tel:" + (c.number || "unknown"), guild: null, phone: true, held: c.state === "held", muted: false, deafened: false, camera: false,
                  phase: active ? "Connected" : "Waiting", error: null,
                  participants: active ? [{ user: "tel:" + (c.number || "unknown") }] : [] }
     }
@@ -648,9 +949,12 @@ QtObject {
             // it rang and went without an answer: a missed call
             const before = app.lastPhoneCall
             app.lastPhoneCall = c
-            if (state === "" && (before.state === "incoming" || before.state === "waiting"))
+            if (before.state === "active" && state === "held") app.happened("holdCall")
+            if (before.state === "held" && state === "active") app.happened("resumeCall")
+            if (state === "" && (before.state === "incoming" || before.state === "waiting") && !app.noPopups)
                 core.notify("Missed call", (before.name || before.number || "Someone") + " called your phone.", "")
             if (state === "incoming" || state === "waiting") {
+                if (app.doNotDisturb) return
                 app.ringWith("Incoming Call")
                 incoming.call = { phone: true, bluetooth: true, number: c.number, name: (c.name || c.number || "Unknown number"), avatar: null }
                 return
@@ -659,13 +963,16 @@ QtObject {
             if (state === "") {
                 if (app.phoneCallOn) {
                     app.phoneCallOn = false
-                    app.callReport({ incoming: null, active: null, speaking: [] })
+                    // (not a Discord call answered over it)
+                    if (app.activeCall?.phone) app.callReport({ incoming: app.incomingChannel, active: null, speaking: [] })
                 }
                 return
             }
+            // taken on the phone itself during a call here: that's the phone's business
+            if (app.activeCall && !app.activeCall.phone) return
             // dialling, ringing at their end, talking, on hold
             app.phoneCallOn = true
-            app.callReport({ incoming: null, active: app.phoneCallObject(c), speaking: [] })
+            app.callReport({ incoming: app.incomingChannel, active: app.phoneCallObject(c), speaking: [] })
         }
     }
     // a number typed in the dial pad: its conversation (an existing thread, or a new one)
@@ -686,6 +993,7 @@ QtObject {
 
     // a direct or group conversation, or a server's channel as one ({kind: "channel", server, ...})
     function conversation(channel) {
+        if (channel === draftId) return drafting ? { id: draftId, kind: "group", name: "Untitled", recipients: [], draft: true } : null
         if (channel === echoId) return { id: echoId, kind: "direct", name: echo.name, recipients: [echo], echo: true }
         if (channel.startsWith("tel:")) {
             const number = channel.slice(4)
@@ -730,8 +1038,12 @@ QtObject {
     }
 
     function open(channel) {
+        if (channel === draftId) messages[channel] = []
         openChannel = channel
         page = "conversation"
+        if (channel !== draftId) drafting = false
+        if (keptUnread === channel) keptUnread = ""
+        recall(channel)
         if (channel.startsWith("sms:") && !(channel in messages)) {
             messages[channel] = []
             phone.loadThread(Number(channel.slice(4)))
@@ -741,11 +1053,7 @@ QtObject {
             messages[channel] = []
             echoSay(("Hello, this is Echo, the " + appName + " sound test service. Call me to test your microphone and speakers."))
         }
-        if (unread[channel]) {
-            const next = Object.assign({}, unread)
-            delete next[channel]
-            unread = next
-        }
+        clearUnread(channel)
         // a forum has posts in place of messages
         if (isForum(channel)) {
             if (forum?.channel !== channel) forum = { channel: channel, posts: [], tags: [], loading: true, more: false, can_post: false, needs_tag: false, error: null }
@@ -755,12 +1063,25 @@ QtObject {
         editing = null
         markRead(channel)
     }
+    // the conversation you are looking at: on screen, the window in front. One left open behind
+    // other windows counts what comes in, and is read when you are back at it
+    readonly property string onScreen: main.active && page === "conversation" ? openChannel : ""
+    onOnScreenChanged: if (onScreen !== "" && onScreen !== keptUnread) { clearUnread(onScreen); markRead(onScreen) }
+    function clearUnread(channel) {
+        if (!unread[channel]) return
+        const next = Object.assign({}, unread)
+        delete next[channel]
+        unread = next
+    }
     // Discord hears it's been read (so the phone's count goes too)
-    function markRead(channel) {
-        if (!prefs.sendReadReceipts || channel === echoId) return
+    // (asked for in the menu: also when it isn't to happen on its own)
+    // the last message heard of in server channels not opened, where new ones are to be read at once
+    property var newest: ({})
+    function markRead(channel, asked) {
+        if (!prefs.sendReadReceipts && !asked || channel === echoId) return
         const list = messages[channel] ?? []
         const last = list.length ? list[list.length - 1] : null
-        const lastId = last && !last.pending && !last.localKind ? last.id : (conversation(channel)?.last_message ?? "")
+        const lastId = last && !last.pending && !last.localKind ? last.id : (conversation(channel)?.last_message ?? newest[channel] ?? "")
         if (lastId && discordUnread[channel]) core.send({ cmd: "read", channel: channel, message: lastId })
     }
     // older messages, asked when the chat is scrolled to its top
@@ -769,6 +1090,8 @@ QtObject {
     function searchMessages(query) {
         if (openChannel === "" || openChannel === echoId) return
         search = { channel: openChannel, query: query, total: 0, hits: [], busy: true, error: "" }
+        // (the core's client takes one of the two at a time: the other is dropped without a word)
+        if (pins?.busy) pins = Object.assign({}, pins, { busy: false, error: "Stopped by a search. Open them again." })
         page = "search"
         core.send({ cmd: "search", channel: openChannel, query: query })
     }
@@ -877,7 +1200,92 @@ QtObject {
         core.send({ cmd: "send_file", channel: channel, path: decodeURIComponent(String(path).replace(/^file:\/\//, "")),
                     text: caption ?? "", nonce: nonce })
         happened("messageSent")
+        return nonce
     }
+    // a picture from the clipboard: its file here (core.clipboardPicture) goes once it is sent
+    property var pasted: ({})
+    function sendPicture(channel, path, caption) { pasted[sendFile(channel, path, caption)] = path }
+    function pictureSent(nonce) {
+        if (!(nonce in pasted)) return
+        core.dropPicture(pasted[nonce])
+        delete pasted[nonce]
+    }
+
+    // --- stickers: {sets: [{name, guild, stickers}], anywhere}, once the emoticon menu asked for them
+    property var stickers: null
+    property bool stickersAsked: false
+    function loadStickers() {
+        if (stickersAsked && !stickers?.error) return
+        stickersAsked = true
+        core.send({ cmd: "stickers" })
+    }
+    // Discord's conversations and channels, not the phone's and not Echo
+    function onDiscord(channel) { return /^[0-9]+$/.test(channel) }
+    // the ones that may be sent there: without Nitro a server's own only on that server; and only
+    // those with a picture (Discord's own drawings have none the window can show)
+    function stickersFor(channel) {
+        if (!stickers || !onDiscord(channel)) return []
+        const place = serverChannels[channel]
+        const elsewhere = stickers.anywhere === true && (place?.parent ?? place?.channel)?.other_stickers !== false
+        return (stickers.sets ?? []).filter(s => !s.guild || s.guild === place?.server.id || elsewhere)
+            .map(s => ({ name: s.name, guild: s.guild, stickers: s.stickers.filter(one => one.url) }))
+            .filter(s => s.stickers.length)
+            // this server's own first
+            .sort((a, b) => (b.guild === place?.server.id) - (a.guild === place?.server.id))
+    }
+    function sendSticker(channel, sticker) {
+        const nonce = String(Date.now()) + String(Math.floor(Math.random() * 1000))
+        const reply = replying && replying.channel === channel ? replying.id : undefined
+        core.send({ cmd: "send", channel: channel, text: "", sticker: sticker.id, nonce: nonce, reply: reply })
+        replying = null
+        happened("messageSent")
+    }
+
+    // --- pinned messages of a conversation: {channel, hits, more, busy, error}
+    property var pins: null
+    function hasPins(channel) { return features.includes("pins") && onDiscord(channel) && !isForum(channel) }
+    // in a direct or group conversation anyone may; on a server it takes the permission
+    function canPin(channel) {
+        if (!hasPins(channel)) return false
+        const place = serverChannels[channel]
+        return !place || (place.parent ?? place.channel).can_pin === true
+    }
+    function isPinned(message) { return !!pins && pins.channel === message.channel && pins.hits.some(h => h.id === message.id) }
+    function loadPins(channel, more) {
+        pins = { channel: channel, hits: more && pins ? pins.hits : [], more: null, busy: true, error: "" }
+        if (search?.busy) search = Object.assign({}, search, { busy: false, error: "Stopped. Search again." })
+        core.send({ cmd: "pins", channel: channel, before: more })
+    }
+    function pin(message, on) { core.send({ cmd: "pin", channel: message.channel, message: message.id, pinned: on }) }
+
+    // the server being left: with it goes its open channel
+    property string leaving: ""
+    function leaveServer(id) {
+        leaving = id
+        core.send({ cmd: "leave_server", server: id })
+    }
+
+    // the name a mention in a text stands for, with its sign ("@", "@!", "@&" a role's, "#")
+    function mentionName(sign, id) {
+        if (sign === "#") return serverChannels[id] ? "#" + serverChannels[id].channel.name : ""
+        if (sign !== "@&") return "@" + person(id).name
+        for (const server of servers) for (const role of server.roles ?? []) if (role[0] === id) return "@" + role[2]
+        return "@role"
+    }
+    // a text's words alone, with names for its mentions
+    function wordsOf(text) {
+        return Mentions.read(Markdown.plain(text), (sign, id) => mentionName(sign, id) || "#channel").text.replace(/<a?:(\w+):\d+>/g, ":$1:")
+    }
+
+    // what was typed in a conversation and not sent, as Discord takes it: channel -> text. Kept
+    // only while the program runs
+    property var drafts: ({})
+    function keepDraft(channel, text) { if (text.trim() !== "") drafts[channel] = text; else delete drafts[channel] }
+    function takeDraft(channel) { const text = drafts[channel] ?? ""; delete drafts[channel]; return text }
+    signal draftReturned(string channel)
+    // messages on their way: nonce -> {channel, text}
+    property var onTheWay: ({})
+
     function sendText(channel, text) {
         if (channel.startsWith("sms:") || channel.startsWith("smsto:") || channel.startsWith("tel:")) {
             // a number (a new conversation, or a call's): its thread if it has one, else a new SMS
@@ -898,13 +1306,17 @@ QtObject {
             echoTimer.restart()
             return
         }
+        if (channel === draftId) return
         const nonce = String(Date.now()) + String(Math.floor(Math.random() * 1000))
         const reply = replying && replying.channel === channel ? replying.id : undefined
+        onTheWay[nonce] = { channel: channel, text: text }
         core.send({ cmd: "send", channel: channel, text: text, nonce: nonce, reply: reply })
         replying = null
         happened("messageSent")
     }
 
+    // something didn't work: heard unless its kind of sound is off
+    function failed(kind) { if (prefs[kind]) play("Call Error 1") }
     // Skype's own sounds (.ogg copies of its .m4a)
     function play(name) {
         sound.source = assets + "sounds/" + name + ".ogg"
@@ -912,21 +1324,26 @@ QtObject {
     }
     function addMessage(message, notify) {
         // a server's channel keeps messages only once it has been opened (its history comes then)
-        const direct = conversations.some(c => c.id === message.channel) || message.channel === echoId
-            || message.channel.startsWith("sms") || message.channel.startsWith("tel:")
-        const namesYou = !!me && message.author.id !== me.id
-            && ((message.mentions ?? []).includes(me.id) || message.mention_everyone === true)
+        const direct = isPrivate(message.channel)
+        if (direct) { message.author = renamed(message.author); recall(message.channel) }
+        const theirs = !!me && message.author.id !== me.id
+        // muted in Discord, sent silently, from someone blocked: "quiet", says the core. Nothing is
+        // heard or shown, and what it counts for comes with the core's next "unread". (Notification
+        // Settings made here for a server's channel say more than Discord's level for the server)
+        const rule = notifyRules[message.channel]
+        if (!direct && rule?.read) newest[message.channel] = message.id
+        const asked = !direct && !!rule && (rule.when === "all" || rule.when === "mentions" && !!rule.words) && !isBlocked(message.author.id)
+        const news = notify && theirs && (message.quiet !== true || asked)
         if (!direct && !(message.channel in messages)) {
-            // a server's channel not opened yet: only a message naming you is news
-            if (notify && namesYou) {
-                messageNews(message)
-            }
+            // a server's channel not opened yet: it may be news all the same
+            if (news) messageNews(message)
             return
         }
         const list = messages[message.channel] ?? []
         if (list.some(m => m.id === message.id)) return
         // a sent message replaces its stand-in, found by nonce
         const pending = message.nonce ? list.findIndex(m => m.pending && m.nonce === message.nonce) : -1
+        if (pending >= 0) pictureSent(message.nonce)
         if (pending >= 0) list[pending] = message
         else list.push(message)
         messages[message.channel] = list
@@ -942,18 +1359,22 @@ QtObject {
             conversations = moved
         }
         // a count on the conversation in Recent until it is opened
-        if (notify && direct && me && message.author.id !== me.id && !(page === "conversation" && openChannel === message.channel)) {
+        if (news && direct && !rule?.read && onScreen !== message.channel) {
             const next = Object.assign({}, unread)
             next[message.channel] = (next[message.channel] ?? 0) + 1
             unread = next
         }
-        // only conversations ring, not every server's traffic, unless it names you
-        if (notify && (direct || namesYou) && me && message.author.id !== me.id) {
-            messageNews(message)
-        }
+        // (a call's own message comes as it rings: that is heard already)
+        if (news && message.kind !== 3) messageNews(message)
     }
+    // where a message was heard already: in the open conversation and on servers nothing is counted
+    property var rung: ({})
     function messageNews(message) {
-        const id = (message.attachments ?? []).length ? "fileIncoming" : (unread[message.channel] ?? 0) > 1 ? "message" : "firstMessage"
+        if (!wantsNews(message)) return     // only conversations ring, not every server's traffic, unless it names you
+        const count = unread[message.channel] ?? 0
+        const first = count > 0 ? count === 1 : !rung[message.channel]
+        rung[message.channel] = true
+        const id = (message.attachments ?? []).length ? "fileIncoming" : first ? "firstMessage" : "message"
         happened(id, message.author.name)
         if (eventState(id).visual) notifyMessage(message)
     }
@@ -975,7 +1396,19 @@ QtObject {
                 app.conversations = []
                 app.servers = []
                 app.serverChannels = ({})
+                app.features = []
+                app.pins = null
+                app.stickers = null
+                app.stickersAsked = false
+                app.leaving = ""
                 app.friends = []
+                app.blocked = []
+                app.nicknames = ({})
+                app.drafting = false
+                for (const name in app.windows) app.windows[name].hide()
+                app.requests = []
+                app.requestsKnown = false
+                app.rung = ({})
                 app.messages = ({})
                 app.unread = ({})
                 app.discordUnread = ({})
@@ -985,6 +1418,8 @@ QtObject {
                 app.activeCall = null
                 app.incomingChannel = ""
                 app.openChannel = ""
+                app.drafts = ({})
+                app.onTheWay = ({})
                 app.page = "contacts"
                 app.ringWith("")
                 app.loginProblem = event.reason ?? ""
@@ -995,12 +1430,15 @@ QtObject {
                 break
             case "ready":
                 app.me = event.user
-                app.conversations = event.conversations
+                app.features = event.features ?? []
+                app.conversations = app.renamedIn(event.conversations)
                 app.placeServers(event.servers ?? [])
+                // (Discord sends this again when a lost connection couldn't be resumed)
+                if (app.state !== "ready") app.happened("signIn")
                 app.state = "ready"
                 app.readySince = Date.now()
-                app.happened("signIn")
                 app.applyAudio()
+                app.applyVolumes()
                 if (app.prefs.openHomeOnStart) app.page = "home"
                 if (openOnStart !== "") app.open(openOnStart)
                 if (startPage !== "") app.page = startPage
@@ -1015,19 +1453,37 @@ QtObject {
                 if (shotWindow === "notification")
                     notification.show({ channel: "", name: "Jamie Lee", text: "Did you get the photos from Saturday?", avatar: "" })
                 break
-            case "friends":
-                app.friends = event.friends
+            case "friends": {
+                const names = {}
+                for (const f of event.friends) if (f.nickname) names[f.id] = f.nickname
+                app.takeNames(names)
+                app.friends = event.friends.map(f => app.renamed(f))
+                app.blocked = event.blocked ?? []
                 break
+            }
             case "unread": {
+                // muted in Discord (the fourth, not sent by older cores): only what names you counts
+                for (const id in event.channels) {
+                    const state = event.channels[id]
+                    if (state[3]) event.channels[id] = [false, state[2], state[2]]
+                }
                 app.discordUnread = event.channels
                 // the counts on conversations come from Discord, so they match the phone
                 const next = {}
                 for (const conversation of app.conversations) {
                     const state = event.channels[conversation.id]
-                    if (state && !(app.page === "conversation" && app.openChannel === conversation.id))
-                        next[conversation.id] = Math.max(state[1], state[0] ? 1 : 0)
+                    const count = state ? Math.max(state[1], state[0] ? 1 : 0) : 0
+                    const kept = app.keptUnread === conversation.id
+                    // Notification Settings: "Mark unread messages as read immediately"
+                    if (state && app.notifyRules[conversation.id]?.read && !kept) app.markRead(conversation.id, true)
+                    else if (count && (app.onScreen !== conversation.id || kept)) next[conversation.id] = count
+                }
+                for (const id in app.notifyRules) {
+                    if (app.notifyRules[id].read && event.channels[id] && app.keptUnread !== id && !app.conversations.some(c => c.id === id)) app.markRead(id, true)
                 }
                 app.unread = next
+                // a message on screen is reported after it was shown: read, now that it counts
+                if (event.channels[app.onScreen] && app.onScreen in app.messages && app.onScreen !== app.keptUnread) app.markRead(app.onScreen)
                 break
             }
             case "rooms":
@@ -1035,6 +1491,9 @@ QtObject {
                 break
             case "audio":
                 app.audio = event
+                break
+            case "audio_level":
+                app.micLevel = event.level
                 break
             case "search":
                 if (app.search && app.search.channel === event.channel)
@@ -1047,8 +1506,40 @@ QtObject {
             case "profile":
                 if (event.user && event.user.id === app.profileUser) app.profileData = event.loading || event.error ? null : event
                 break
-            case "servers":
+            case "servers": {
+                const place = app.serverChannels[app.openChannel]
                 app.placeServers(event.servers)
+                if (app.leaving === "" || app.servers.some(s => s.id === app.leaving)) break
+                if (place?.server.id === app.leaving) {
+                    app.openChannel = ""
+                    if (["conversation", "search"].includes(app.page)) app.page = "contacts"
+                }
+                app.leaving = ""
+                break
+            }
+            case "leave_failed":
+                app.leaving = ""
+                app.failed("soundMessages")
+                core.notify("You are still on this server", event.error ?? "Discord didn't take it.", "")
+                break
+            case "stickers":
+                app.stickers = event
+                break
+            case "pins":
+                if (app.pins?.channel === event.channel) {
+                    const had = new Set(app.pins.hits.map(h => h.id))
+                    app.pins = { channel: event.channel, hits: app.pins.hits.concat(event.hits.filter(h => !had.has(h.id))),
+                                 more: event.more ?? null, busy: false, error: event.error ?? "" }
+                }
+                break
+            case "pinned":
+                if (!event.ok) {
+                    app.failed("soundMessages")
+                    core.notify(event.pinned ? "Message not pinned" : "Message still pinned", event.error ?? "Discord didn't take it.", "")
+                } else if (app.pins?.channel === event.channel) {
+                    if (event.pinned) app.loadPins(event.channel)
+                    else app.pins = Object.assign({}, app.pins, { hits: app.pins.hits.filter(h => h.id !== event.message) })
+                }
                 break
             case "threads":
                 app.threads = event.parents
@@ -1061,7 +1552,7 @@ QtObject {
                 if (event.error) {
                     app.making = { parent: event.parent, error: event.error }
                     app.actionProblem = event.error
-                    app.play("Call Error 1")
+                    app.failed("soundMessages")
                     break
                 }
                 app.making = null
@@ -1080,7 +1571,7 @@ QtObject {
                                     voice: event.voice ?? "", busy: false }
                 break
             case "joined":
-                if (event.ok) { app.invite = null; app.play("Login") }
+                if (event.ok) { app.invite = null }
                 else app.invite = Object.assign({}, app.invite ?? {}, { joining: false, error: event.error ?? "Couldn't join." })
                 break
             case "reaction":
@@ -1109,6 +1600,7 @@ QtObject {
                 app.privacy = event
                 break
             case "people": {
+                event.conversations = app.renamedIn(event.conversations)
                 // new groups and conversations come in here; Recent keeps Discord's order
                 const known = new Map(app.conversations.map(c => [c.id, c]))
                 const fresh = event.conversations.filter(c => !known.has(c.id))
@@ -1119,14 +1611,15 @@ QtObject {
                     // names and people of groups change too
                     app.conversations = app.conversations.map(c => Object.assign({}, c, event.conversations.find(n => n.id === c.id), { last_time: c.last_time }))
                 }
-                const incomingBefore = app.requests.filter(r => r.incoming).length
+                const asked = app.requests.filter(r => r.incoming).map(r => r.user.id)
                 app.requests = event.requests
-                if (event.requests.filter(r => r.incoming).length > incomingBefore && incomingBefore >= 0 && app.state === "ready")
-                    {
-                        const who = event.requests.find(r => r.incoming)?.user
-                        app.happened("request", who?.name)
-                        if (who && app.eventState("request").visual) app.showNews(who, "sends a contact request", "")
-                    }
+                // those there before signing in aren't news
+                const who = app.requestsKnown ? event.requests.find(r => r.incoming && !asked.includes(r.user.id))?.user : null
+                app.requestsKnown = true
+                if (who) {
+                    app.happened("request", who.name)
+                    if (app.eventState("request").visual) app.showNews(who, "sends a contact request", "")
+                }
                 // a group you just made opens
                 if (fresh.length === 1 && fresh[0].kind === "group" && app.awaitingGroup) {
                     app.awaitingGroup = false
@@ -1138,8 +1631,10 @@ QtObject {
                 app.open(event.channel)
                 break
             case "action_failed":
-                app.play("Call Error 1")
+                app.failed("soundMessages")
                 app.actionProblem = event.message ?? "That didn't work."
+                if (app.actionAsked) core.notify(app.appName, app.actionProblem, app.appIcon)
+                app.actionAsked = false
                 break
             case "upload_progress":
                 app.uploads = Object.assign({}, app.uploads, { [event.nonce]: event.total ? event.sent / event.total : 0 })
@@ -1149,7 +1644,9 @@ QtObject {
                 break
             case "call_failed":
                 app.ringWith("")
-                app.play("Call Error 1")
+                app.answering = ""
+                app.answerTimer.stop()
+                app.failed("soundCalls")
                 break
             case "own_presence":
                 app.myStatus = event.status
@@ -1159,16 +1656,31 @@ QtObject {
                 const presence = Object.assign({}, app.presence)
                 const moods = Object.assign({}, app.moods)
                 const since = Object.assign({}, app.moodSince)
+                let times = {}, dated = false
+                try { times = JSON.parse(app.prefs.moodTimes) } catch (error) {}
                 for (const update of event.updates) {
                     if (update.status !== undefined) presence[update.user] = update.status ?? "offline"
                     if (update.mood !== undefined) {
                         const mood = update.mood ?? ""
-                        // a mood that changes now is news for Skype Home; one already set has no date
-                        if (update.user in moods && moods[update.user] !== mood) since[update.user] = Date.now()
+                        // a mood that changes while they are online is news for Skype Home, and its date is
+                        // kept for the next time; one already set, or set while they were away, has none
+                        // (going offline empties the mood: that isn't a change)
+                        const here = (app.presence[update.user] ?? "offline") !== "offline"
+                        if (mood !== "") {
+                            const key = String(Qt.md5(mood))
+                            if (here && update.user in moods && moods[update.user] !== mood) { times[update.user] = [key, Date.now()]; dated = true }
+                            if (times[update.user]?.[0] === key) since[update.user] = times[update.user][1]
+                            else delete since[update.user]
+                        }
                         moods[update.user] = mood
                     }
                 }
                 app.moodSince = since
+                // (the latest 300)
+                if (dated) {
+                    for (const user of Object.keys(times).sort((a, b) => times[b][1] - times[a][1]).slice(300)) delete times[user]
+                    app.prefs.moodTimes = JSON.stringify(times)
+                }
                 const were = app.presence
                 app.presence = presence
                 app.contactsTurned(were, presence)
@@ -1178,18 +1690,26 @@ QtObject {
             case "message":
                 app.addMessage(event.message, true)
                 // the conversation on screen is read as it comes in
-                if (app.page === "conversation" && app.openChannel === event.message.channel) app.markRead(event.message.channel)
+                if (app.onScreen === event.message.channel && app.keptUnread !== event.message.channel) app.markRead(event.message.channel)
                 break
-            case "send_result":
+            case "send_result": {
+                app.pictureSent(event.nonce)
+                const words = app.onTheWay[event.nonce]
+                delete app.onTheWay[event.nonce]
                 if (event.ok) {
                     if ((event.message.attachments ?? []).length) app.happened("fileDone")
                     app.addMessage(event.message, false)
                 } else {
-                    if (event.nonce in app.uploads) app.happened("fileFailed"); else app.play("Call Error 1")
+                    if (event.nonce in app.uploads) app.happened("fileFailed")
                     app.dropPending(event.channel, event.nonce)
-                    core.notify("Message not sent", event.error ?? "Discord didn't take it.", "")
+                    if (words) {
+                        app.keepDraft(words.channel, words.text + (app.drafts[words.channel] ? "\n" + app.drafts[words.channel] : ""))
+                        app.draftReturned(words.channel)
+                    }
+                    core.notify("Message not sent", (event.error ?? "Discord didn't take it.") + (words ? "\nIt is back in the message field." : ""), "")
                 }
                 break
+            }
             case "message_update": {
                 const list = app.messages[event.channel] ?? []
                 const found = list.find(m => m.id === event.id)
@@ -1215,6 +1735,7 @@ QtObject {
             case "history": {
                 // Discord answers newest first
                 const page = event.messages.slice().reverse()
+                if (!app.serverChannels[event.channel]) for (const m of page) if (m.author) m.author = app.renamed(m.author)
                 const list = app.messages[event.channel] ?? []
                 const known = new Set(list.map(m => m.id))
                 const fresh = page.filter(m => !known.has(m.id))
@@ -1305,7 +1826,14 @@ QtObject {
         id: incoming
         store: app
         onAnswer: (call, video) => {
-            if (call?.bluetooth) { phone.answer(); app.ringWith(""); return }
+            // (one call at a time: Discord's or Echo's ends first)
+            if (call?.bluetooth) {
+                if (app.activeCall && !app.activeCall.phone) {
+                    app.hangUp()
+                    if (app.activeCall) app.callReport({ incoming: app.incomingChannel, active: null, speaking: [] })
+                }
+                phone.answer(); app.ringWith(""); return
+            }
             if (call?.phone) { phone.muteRinger(); app.ringWith(""); return }
             app.answer()
             app.showMain()

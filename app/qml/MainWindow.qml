@@ -76,6 +76,26 @@ Window {
         function onDialpadClicked() { dialPad.visible = !dialPad.visible }
     }
 
+    function toggleDialPad() { dialPad.visible = !dialPad.visible }
+
+    // what the menu bar asks: a question or a name in a sheet under the toolbar, a larger sheet
+    MacSheet { id: sheet; parent: under; store: window.store }
+    Loader { id: large }
+    Connections {
+        target: window.store
+        function onConfirmAsked(label, detail, okText, done) { sheet.confirm(label, detail, okText, done) }
+        function onTextAsked(label, text, okText, done) { sheet.ask(label, text, okText, done) }
+        function onSheetAsked(name) {
+            large.source = ""
+            large.setSource(name + ".qml", { store: window.store, parent: under })
+            large.item.open()
+        }
+        function onSearchAsked() { top.startSearch() }
+    }
+    // (Safari's too: "+" without Shift)
+    Shortcut { sequence: "Ctrl+="; onActivated: window.store.stepTextSize(1) }
+    Item { id: under; z: 1; y: top.height; width: parent.width; height: parent.height - y }
+
     Item {
         id: content
         x: sidebar.width + 1

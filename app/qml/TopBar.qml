@@ -13,6 +13,7 @@ Rectangle {
     required property var store
     property alias searchText: search.text
     signal dialpadClicked()
+    function startSearch() { search.forceActiveFocus(); search.selectAll() }
 
     // reference/vm/fake: the toolbar part of the 68-pt title bar and toolbar is 46 high
     height: 46
@@ -155,6 +156,10 @@ Rectangle {
         border.color: search.activeFocus ? "#6f9ad6" : "#8c8c8c"
         border.width: search.activeFocus ? 2 : 1
         Image { x: 5; y: 4; source: bar.store.extra("SearchFieldGlass") }
+        HoverHandler { id: searchHover }
+        ToolTip.visible: searchHover.hovered && bar.store.openChannel !== ""
+        ToolTip.delay: 800
+        ToolTip.text: "Press Return to search this conversation's messages"
         TextInput {
             id: search
             x: 20
@@ -168,8 +173,8 @@ Rectangle {
             Keys.onEscapePressed: { text = ""; if (bar.store.page === "search") bar.store.page = "conversation" }
             Text {
                 anchors.verticalCenter: parent.verticalCenter
-                visible: parent.text === "" && !parent.activeFocus
-                text: bar.store.openChannel !== "" ? "Search (Return: in messages)" : "Search"
+                visible: parent.text === ""
+                text: "Search"
                 color: "#8a8a8a"
                 font: parent.font
             }
